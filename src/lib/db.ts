@@ -1,0 +1,33 @@
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+
+let client: SupabaseClient | null = null;
+
+/** Серверный клиент с service_role. Никогда не импортировать из клиентских компонентов. */
+export function db(): SupabaseClient {
+  if (!client) {
+    const url = process.env.SUPABASE_URL;
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!url || !key) throw new Error('SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY не заданы');
+    client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  }
+  return client;
+}
+
+export type Role = 'client' | 'manager' | 'admin';
+
+export type User = {
+  id: string;
+  client_no: number;
+  name: string;
+  email: string | null;
+  password_hash: string | null;
+  telegram_id: number | null;
+  telegram_username: string | null;
+  role: Role;
+  balance: number;
+  shipped_kg: number;
+  referred_by: string | null;
+  referral_bonus_paid: boolean;
+  notify: boolean;
+  created_at: string;
+};
