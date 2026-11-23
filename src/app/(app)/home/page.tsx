@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ShoppingBag, PackagePlus, Send, MessageCircle, Megaphone, Wallet, MapPin, Inbox } from 'lucide-react';
+import { ShoppingBag, Send, MessageCircle, Megaphone, Wallet, MapPin, Inbox } from 'lucide-react';
 import { requireUser } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { clientCode, SUPPORT_CHAT, CHANNEL } from '@/lib/config';
@@ -80,9 +80,6 @@ export default async function HomePage() {
         <Link href="/orders/new" className="tile">
           <ShoppingBag size={24} /> Выкуп по ссылке
         </Link>
-        <Link href="/warehouse/new" className="tile">
-          <PackagePlus size={24} /> Самовыкуп
-        </Link>
         <Link href="/shipments/new" className="tile">
           <Send size={24} /> Отправить
         </Link>
@@ -90,7 +87,7 @@ export default async function HomePage() {
 
       <h2 style={{ marginTop: 6 }}>Сейчас в работе</h2>
       {work.length === 0 ? (
-        <Empty icon={<Inbox />} title="Пока ничего в работе" text="Выкупите товар по ссылке или купите сами на адрес склада" href="/orders/new" action="Выкуп по ссылке" />
+        <Empty icon={<Inbox />} title="Пока ничего в работе" text="Вставьте ссылку на товар — мы выкупим его и доставим" href="/orders/new" action="Выкуп по ссылке" />
       ) : (
         <div className="list">
           {work.map((w) => (

@@ -53,7 +53,12 @@ export async function payOrder(fd: FormData) {
     .eq('status', 'priced')
     .select('id,no,total_rub')
     .maybeSingle();
-  if (!o) fail(back, 'Заказ уже оплачен или недоступен для оплаты');
+  if (!o) {
+    // Повторный клик по уже оплаченному заказу — не ошибка, просто показываем заказ
+    const { data: cur } = await db().from('orders').select('status').eq('id', id).eq('user_id', u.id).maybeSingle();
+    if (cur && ['paid', 'purchased', 'to_warehouse', 'at_warehouse'].includes(cur.status)) redirect(back);
+    fail(back, 'Заказ недоступен для оплаты');
+  }
 
   const total = Number(o.total_rub);
   const revert = () =>
@@ -97,27 +102,6 @@ export async function cancelOrder(fd: FormData) {
   if (!data) fail(`/orders/${id}`, 'Этот заказ уже нельзя отменить');
   revalidatePath('/orders');
   redirect(`/orders/${id}`);
-}
-
-/* ---------------- Склад ---------------- */
-
-export async function createSelfParcel(fd: FormData) {
-  const u = await requireUser();
-  const title = str(fd, 'title');
-  const track = str(fd, 'track');
-  if (!title) fail('/warehouse/new', 'Укажите, что вы заказали');
-  if (!track) fail('/warehouse/new', 'Укажите трек-номер по Китаю');
-
-  const { data, error } = await db()
-    .from('parcels')
-    .insert({ user_id: u.id, source: 'self', title, track, comment: str(fd, 'comment') || null, status: 'incoming' })
-    .select('no')
-    .single();
-  if (error || !data) fail('/warehouse/new', 'Не удалось добавить посылку');
-
-  await notifyStaff(`📦 Самовыкуп #${data.no} · ${clientCode(u.client_no)}\n${title}\nТрек: ${track}`);
-  revalidatePath('/warehouse');
-  redirect('/warehouse?tab=incoming');
 }
 
 /* ---------------- Отправления ---------------- */
@@ -177,7 +161,11 @@ export async function payShipment(fd: FormData) {
     .eq('status', 'priced')
     .select('id,no,cost_rub')
     .maybeSingle();
-  if (!s) fail(back, 'Отправление уже оплачено или недоступно для оплаты');
+  if (!s) {
+    const { data: cur } = await db().from('shipments').select('status').eq('id', id).eq('user_id', u.id).maybeSingle();
+    if (cur && ['paid', 'sent', 'in_transit', 'arrived', 'delivered'].includes(cur.status)) redirect(back);
+    fail(back, 'Отправление недоступно для оплаты');
+  }
 
   const cost = Number(s.cost_rub);
   const revert = () =>

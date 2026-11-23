@@ -112,7 +112,7 @@ input[type=file] { color: var(--muted); font-size: 13px; }
 .balance .sum { font-family: var(--font-head); font-size: 28px; font-weight: 700; }
 .progress { height: 8px; border-radius: 99px; background: var(--bg); overflow: hidden; margin: 8px 0; }
 .progress > i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
-.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.tiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 .tile { background: var(--bg-elev); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 8px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; }
 .tile svg { color: var(--accent); }
 .counters { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

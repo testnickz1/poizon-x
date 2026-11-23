@@ -23,7 +23,7 @@ export default async function WarehousePage({ searchParams }: { searchParams: { 
   return (
     <>
       <Sections active="warehouse" />
-      <Title action={<Link href="/warehouse/new" className="btn primary sm">+ Самовыкуп</Link>}>Склад</Title>
+      <Title>Склад</Title>
       <Tabs
         items={[
           { href: '/warehouse?tab=stock', label: `На складе · ${stock.length}`, active: tab === 'stock' },
@@ -34,7 +34,7 @@ export default async function WarehousePage({ searchParams }: { searchParams: { 
         tab === 'stock' ? (
           <Empty icon={<Package />} title="На складе пока пусто" text="Товары появятся здесь, как только придут на склад в Китае" href="/more/warehouse-address" action="Адрес склада" />
         ) : (
-          <Empty icon={<Truck />} title="Ничего не едет" text="Купили сами на адрес склада? Добавьте трек-номер" href="/warehouse/new" action="Добавить трек" />
+          <Empty icon={<Truck />} title="Ничего не едет" text="Здесь появятся выкупленные товары, которые уже едут на наш склад в Китае" />
         )
       ) : (
         <div className="list">
