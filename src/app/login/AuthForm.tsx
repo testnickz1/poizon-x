@@ -88,8 +88,10 @@ export default function AuthForm({ brand, prefix, manager, initialRef }: { brand
 
   return (
     <div className="auth">
-      <div>
-        <h1>{brand}</h1>
+      <div className="center">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo.jpg" alt={brand} className="logo-lg" width={112} height={112} />
+        <h1 style={{ marginTop: 12 }}>{brand}</h1>
         <p className="muted small" style={{ marginTop: 6 }}>
           {mode === 'login' ? 'Выкуп и доставка товаров из Китая' : `Займёт минуту. Личный номер ${prefix}-*** выдадим сразу`}
         </p>
