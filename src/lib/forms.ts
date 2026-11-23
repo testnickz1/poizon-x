@@ -16,3 +16,9 @@ export function fail(path: string, message: string): never {
 /** Разрешает только внутренние пути для ?next= */
 export const safeNext = (next: string | null | undefined, fallback: string) =>
   next && next.startsWith('/') && !next.startsWith('//') ? next : fallback;
+
+/** Редирект обратно на страницу с сообщением об успехе в ?ok= */
+export function done(path: string, message: string): never {
+  const sep = path.includes('?') ? '&' : '?';
+  redirect(`${path}${sep}ok=${encodeURIComponent(message)}`);
+}

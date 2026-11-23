@@ -1,0 +1,398 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { db, User } from '@/lib/db';
+import { requireStaff, requireAdmin } from '@/lib/auth';
+import { applyTx, InsufficientFunds } from '@/lib/ledger';
+import { done, fail, num, str } from '@/lib/forms';
+import { notify } from '@/lib/notify';
+import { uploadPhotos } from '@/lib/upload';
+import { getSettings } from '@/lib/settings';
+import { tierOf } from '@/lib/loyalty';
+import { ORDER_STATUS, SHIPMENT_STATUS, kg, money } from '@/lib/format';
+import { parseClientCode, clientCode } from '@/lib/config';
+
+const now = () => new Date().toISOString();
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+async function photosOrFail(fd: FormData, back: string): Promise<string[]> {
+  try {
+    return await uploadPhotos(fd);
+  } catch (e) {
+    fail(back, e instanceof Error ? e.message : 'Не удалось загрузить фото');
+  }
+}
+
+/* ======================= Заказы ======================= */
+
+export async function calcOrder(fd: FormData) {
+  const staff = await requireStaff();
+  const id = str(fd, 'id');
+  const back = `/admin/orders/${id}`;
+  const price = num(fd, 'price_cny');
+  const rate = num(fd, 'rate');
+  const fee = num(fd, 'service_fee');
+  const title = str(fd, 'title');
+  if (!(price > 0)) fail(back, 'Укажите цену за штуку в ¥');
+  if (!(rate > 0)) fail(back, 'Укажите курс');
+  if (!(fee >= 0)) fail(back, 'Укажите комиссию');
+
+  const { data: o } = await db().from('orders').select('id,no,user_id,qty,status').eq('id', id).maybeSingle();
+  if (!o) fail(back, 'Заказ не найден');
+  if (o.status !== 'new' && o.status !== 'priced') fail(back, 'Заказ уже оплачен — пересчитать нельзя');
+
+  const total = round2(price * o.qty * rate + fee);
+  const { data: upd } = await db()
+    .from('orders')
+    .update({
+      title: title || null,
+      price_cny: price,
+      rate,
+      service_fee: fee,
+      total_rub: total,
+      manager_note: str(fd, 'manager_note') || null,
+      status: 'priced',
+      updated_at: now(),
+    })
+    .eq('id', id)
+    .in('status', ['new', 'priced'])
+    .select('id')
+    .maybeSingle();
+  if (!upd) fail(back, 'Статус заказа изменился, обновите страницу');
+
+  await notify(o.user_id, `Заказ #${o.no} рассчитан: ${money(total)}. Оплатите в приложении`, `/orders/${id}`);
+  revalidatePath('/admin/orders');
+  revalidatePath(back);
+  done(back, `Рассчитано: ${money(total)}. Клиент уведомлён`);
+}
+
+async function ensureParcel(order: { id: string; user_id: string; title: string | null; url: string }, patch: Record<string, unknown>) {
+  const { data: p } = await db().from('parcels').select('id').eq('order_id', order.id).maybeSingle();
+  if (p) {
+    await db().from('parcels').update(patch).eq('id', p.id);
+  } else {
+    await db().from('parcels').insert({
+      user_id: order.user_id,
+      order_id: order.id,
+      source: 'order',
+      title: order.title || order.url,
+      ...patch,
+    });
+  }
+}
+
+export async function setOrderStatus(fd: FormData) {
+  const staff = await requireStaff();
+  const id = str(fd, 'id');
+  const status = str(fd, 'status');
+  const back = `/admin/orders/${id}`;
+  if (!ORDER_STATUS[status] || status === 'new' || status === 'priced') fail(back, 'Недопустимый статус. Расчёт делается формой выше.');
+
+  const { data: o } = await db().from('orders').select('*').eq('id', id).maybeSingle();
+  if (!o) fail(back, 'Заказ не найден');
+  if (o.status === 'cancelled') fail(back, 'Заказ отменён — статус менять нельзя');
+  if (o.status === 'new' || o.status === 'priced') {
+    if (status !== 'cancelled') fail(back, 'Сначала рассчитайте заказ и дождитесь оплаты клиентом');
+  }
+  if (status === 'cancelled' && o.status === 'at_warehouse') fail(back, 'Товар уже на складе — отменить заказ нельзя');
+
+  const track = str(fd, 'track');
+  const weight = num(fd, 'weight');
+  if (status === 'at_warehouse' && !(weight > 0)) fail(back, 'Укажите вес посылки');
+  const photos = await photosOrFail(fd, back);
+
+  const { data: upd } = await db()
+    .from('orders')
+    .update({ status, photo_urls: [...(o.photo_urls ?? []), ...photos], updated_at: now() })
+    .eq('id', id)
+    .eq('status', o.status)
+    .select('id')
+    .maybeSingle();
+  if (!upd) fail(back, 'Статус уже изменился, обновите страницу');
+
+  let text = `Заказ #${o.no}: ${ORDER_STATUS[status].label}`;
+
+  if (status === 'to_warehouse') {
+    await ensureParcel(o, { status: 'incoming', track: track || null });
+  } else if (status === 'at_warehouse') {
+    await ensureParcel(o, { status: 'in_stock', weight_kg: weight, photo_urls: [...(o.photo_urls ?? []), ...photos], arrived_at: now(), track: track || null });
+  } else if (status === 'cancelled') {
+    await db().from('parcels').delete().eq('order_id', id).eq('status', 'incoming');
+    if (['paid', 'purchased', 'to_warehouse'].includes(o.status) && Number(o.total_rub) > 0) {
+      await applyTx(o.user_id, Number(o.total_rub), 'refund', `Возврат по заказу #${o.no}`, o.id, staff.id);
+      text += '. Сумма возвращена на баланс';
+    }
+  }
+
+  await notify(o.user_id, text, `/orders/${id}`);
+  revalidatePath('/admin/orders');
+  revalidatePath('/admin/parcels');
+  revalidatePath(back);
+  done(back, 'Статус обновлён');
+}
+
+/* ======================= Склад ======================= */
+
+export async function receiveParcel(fd: FormData) {
+  await requireStaff();
+  const id = str(fd, 'id');
+  const back = '/admin/parcels';
+  const weight = num(fd, 'weight');
+  if (!(weight > 0)) fail(back, 'Укажите вес посылки');
+  const photos = await photosOrFail(fd, back);
+
+  const { data: p } = await db()
+    .from('parcels')
+    .update({ status: 'in_stock', weight_kg: weight, arrived_at: now() })
+    .eq('id', id)
+    .eq('status', 'incoming')
+    .select('*')
+    .maybeSingle();
+  if (!p) fail(back, 'Посылка уже принята');
+  if (photos.length) await db().from('parcels').update({ photo_urls: [...(p.photo_urls ?? []), ...photos] }).eq('id', id);
+
+  if (p.order_id) {
+    const { data: o } = await db().from('orders').select('photo_urls,status').eq('id', p.order_id).maybeSingle();
+    if (o && o.status !== 'cancelled') {
+      await db()
+        .from('orders')
+        .update({ status: 'at_warehouse', photo_urls: [...(o.photo_urls ?? []), ...photos], updated_at: now() })
+        .eq('id', p.order_id);
+    }
+  }
+
+  await notify(p.user_id, `Посылка принята: ${p.title || 'без названия'} · ${kg(weight)}. Фото уже в приложении`, '/warehouse');
+  revalidatePath('/admin/parcels');
+  done(back, `Посылка принята · ${kg(weight)}`);
+}
+
+export async function receiveManual(fd: FormData) {
+  await requireStaff();
+  const back = '/admin/parcels';
+  const no = parseClientCode(str(fd, 'code'));
+  const weight = num(fd, 'weight');
+  if (no == null) fail(back, 'Введите личный номер клиента');
+  if (!(weight > 0)) fail(back, 'Укажите вес посылки');
+  const { data: user } = await db().from('users').select('id').eq('client_no', no).maybeSingle();
+  if (!user) fail(back, `Клиент ${clientCode(no)} не найден`);
+  const photos = await photosOrFail(fd, back);
+
+  await db().from('parcels').insert({
+    user_id: user.id,
+    source: 'manual',
+    title: str(fd, 'title') || 'Посылка без заявки',
+    track: str(fd, 'track') || null,
+    status: 'in_stock',
+    weight_kg: weight,
+    photo_urls: photos,
+    arrived_at: now(),
+  });
+  await notify(user.id, `Посылка принята · ${kg(weight)}. Фото уже в приложении`, '/warehouse');
+  revalidatePath('/admin/parcels');
+  done(back + '?tab=in_stock', `Посылка принята на склад клиента ${clientCode(no)}`);
+}
+
+/* ======================= Отправления ======================= */
+
+export async function calcShipment(fd: FormData) {
+  await requireStaff();
+  const id = str(fd, 'id');
+  const back = `/admin/shipments/${id}`;
+  const weight = num(fd, 'weight');
+  const cost = num(fd, 'cost');
+  if (!(weight > 0)) fail(back, 'Укажите вес');
+  if (!(cost > 0)) fail(back, 'Укажите стоимость');
+
+  const { data: s } = await db()
+    .from('shipments')
+    .update({ weight_kg: weight, cost_rub: round2(cost), status: 'priced', updated_at: now() })
+    .eq('id', id)
+    .in('status', ['requested', 'priced'])
+    .select('id,no,user_id')
+    .maybeSingle();
+  if (!s) fail(back, 'Отправление уже оплачено или отменено — пересчитать нельзя');
+
+  await notify(s.user_id, `Отправление #${s.no} рассчитано: ${kg(weight)}, ${money(cost)}. Оплатите в приложении`, `/shipments/${id}`);
+  revalidatePath('/admin/shipments');
+  done(back, 'Расчёт сохранён, клиент уведомлён');
+}
+
+async function awardDelivery(shipment: { id: string; no: number; user_id: string; cost_rub: number | null; weight_kg: number | null }, staffId: string) {
+  const { data: claimed } = await db()
+    .from('shipments')
+    .update({ cashback_paid: true })
+    .eq('id', shipment.id)
+    .eq('cashback_paid', false)
+    .select('id')
+    .maybeSingle();
+  if (!claimed) return; // уже начислено
+
+  const { data: user } = await db().from('users').select('*').eq('id', shipment.user_id).single();
+  const u = user as User;
+
+  // 1. Кешбэк по текущему уровню
+  const pct = tierOf(u.shipped_kg).tier.pct;
+  const cashback = round2((Number(shipment.cost_rub) || 0) * (pct / 100));
+  if (cashback > 0) {
+    await applyTx(u.id, cashback, 'cashback', `Кешбэк ${pct}% за отправление #${shipment.no}`, shipment.id, staffId);
+    await notify(u.id, `Кешбэк ${money(cashback)} за отправление #${shipment.no} зачислен на баланс`, '/more/balance');
+  }
+
+  // 2. Накопленный вес
+  const w = Number(shipment.weight_kg) || 0;
+  if (w > 0) await db().from('users').update({ shipped_kg: Number(u.shipped_kg) + w }).eq('id', u.id);
+
+  // 3. Реферальный бонус — один раз
+  if (u.referred_by && !u.referral_bonus_paid) {
+    const { data: flag } = await db()
+      .from('users')
+      .update({ referral_bonus_paid: true })
+      .eq('id', u.id)
+      .eq('referral_bonus_paid', false)
+      .select('id')
+      .maybeSingle();
+    if (flag) {
+      const bonus = (await getSettings()).referral_bonus;
+      if (bonus > 0) {
+        await applyTx(u.id, bonus, 'referral', 'Бонус за первое отправление по приглашению', shipment.id, staffId);
+        await applyTx(u.referred_by, bonus, 'referral', `Бонус: ваш друг получил первую посылку`, shipment.id, staffId);
+        await notify(u.referred_by, `Ваш друг получил первую посылку — +${money(bonus)}`, '/more/balance');
+        await notify(u.id, `Бонус за приглашение: +${money(bonus)}`, '/more/balance');
+      }
+    }
+  }
+}
+
+export async function setShipmentStatus(fd: FormData) {
+  const staff = await requireStaff();
+  const id = str(fd, 'id');
+  const status = str(fd, 'status');
+  const back = `/admin/shipments/${id}`;
+  if (!SHIPMENT_STATUS[status]) fail(back, 'Недопустимый статус');
+
+  const { data: s } = await db().from('shipments').select('*').eq('id', id).maybeSingle();
+  if (!s) fail(back, 'Отправление не найдено');
+  if (s.status === 'cancelled') fail(back, 'Отправление отменено — статус менять нельзя');
+  if (s.status === 'delivered' && status !== 'delivered') fail(back, 'Отправление уже получено клиентом');
+  if (['requested', 'priced'].includes(status) && !['requested', 'priced'].includes(s.status)) {
+    fail(back, 'Нельзя вернуть отправление к расчёту после оплаты');
+  }
+  if (['sent', 'in_transit', 'arrived', 'delivered'].includes(status) && ['requested', 'priced'].includes(s.status)) {
+    fail(back, 'Клиент ещё не оплатил отправление');
+  }
+  if (status === 'paid' && s.status !== 'paid') fail(back, 'Оплата проходит с баланса клиента');
+
+  const track = str(fd, 'track') || s.track;
+  const { data: upd } = await db()
+    .from('shipments')
+    .update({ status, track: track || null, updated_at: now() })
+    .eq('id', id)
+    .eq('status', s.status)
+    .select('id')
+    .maybeSingle();
+  if (!upd && s.status !== status) fail(back, 'Статус уже изменился, обновите страницу');
+
+  let text = `Отправление #${s.no}: ${SHIPMENT_STATUS[status].label}`;
+  if (track) text += `\nТрек: ${track}`;
+
+  if (status === 'cancelled') {
+    await db().from('parcels').update({ status: 'in_stock', shipment_id: null }).eq('shipment_id', id);
+    if (!['requested', 'priced'].includes(s.status) && Number(s.cost_rub) > 0) {
+      await applyTx(s.user_id, Number(s.cost_rub), 'refund', `Возврат по отправлению #${s.no}`, s.id, staff.id);
+      text += '\nСумма возвращена на баланс';
+    }
+  } else if (['sent', 'in_transit', 'arrived', 'delivered'].includes(status)) {
+    await db().from('parcels').update({ status: 'shipped' }).eq('shipment_id', id);
+  }
+  if (status === 'delivered') await awardDelivery(s, staff.id);
+
+  if (s.status !== status) await notify(s.user_id, text, `/shipments/${id}`);
+  revalidatePath('/admin/shipments');
+  revalidatePath(back);
+  done(back, 'Статус обновлён');
+}
+
+/* ======================= Пополнения ======================= */
+
+export async function processTopup(fd: FormData) {
+  const staff = await requireStaff();
+  const id = str(fd, 'id');
+  const approve = str(fd, 'decision') === 'confirm';
+  const back = '/admin/topups';
+
+  const { data: t } = await db()
+    .from('topups')
+    .update({ status: approve ? 'confirmed' : 'rejected', processed_by: staff.id, processed_at: now() })
+    .eq('id', id)
+    .eq('status', 'pending')
+    .select('*')
+    .maybeSingle();
+  if (!t) fail(back, 'Заявка уже обработана');
+
+  if (approve) {
+    const fact = num(fd, 'fact');
+    const amount = fact > 0 ? round2(fact) : Number(t.amount);
+    try {
+      await applyTx(t.user_id, amount, 'topup', `Пополнение (${t.method ?? '—'})`, t.id, staff.id);
+    } catch {
+      await db().from('topups').update({ status: 'pending', processed_by: null, processed_at: null }).eq('id', id);
+      fail(back, 'Не удалось зачислить деньги');
+    }
+    await db().from('topups').update({ amount }).eq('id', id);
+    await notify(t.user_id, `Баланс пополнен на ${money(amount)}`, '/more/balance');
+  } else {
+    await notify(t.user_id, `Заявка на пополнение ${money(t.amount)} отклонена. Напишите менеджеру`, '/more/balance');
+  }
+  revalidatePath(back);
+  done(back, approve ? 'Зачислено' : 'Отклонено');
+}
+
+/* ======================= Клиенты и настройки ======================= */
+
+export async function adjustBalance(fd: FormData) {
+  const staff = await requireStaff();
+  const id = str(fd, 'id');
+  const back = `/admin/users/${id}`;
+  const amount = num(fd, 'amount');
+  const note = str(fd, 'note');
+  if (!Number.isFinite(amount) || amount === 0) fail(back, 'Укажите сумму (+ или −)');
+  if (!note) fail(back, 'Укажите основание');
+  try {
+    await applyTx(id, round2(amount), 'adjust', note, null, staff.id);
+  } catch (e) {
+    if (e instanceof InsufficientFunds) fail(back, 'Списание не может увести баланс в минус');
+    fail(back, 'Не удалось изменить баланс');
+  }
+  revalidatePath(back);
+  done(back, 'Баланс изменён');
+}
+
+export async function setRole(fd: FormData) {
+  const admin = await requireAdmin();
+  const id = str(fd, 'id');
+  const role = str(fd, 'role');
+  const back = `/admin/users/${id}`;
+  if (!['client', 'manager', 'admin'].includes(role)) fail(back, 'Недопустимая роль');
+  if (id === admin.id && role !== 'admin') fail(back, 'Нельзя снять права админа с самого себя');
+  await db().from('users').update({ role }).eq('id', id);
+  revalidatePath(back);
+  done(back, 'Роль изменена');
+}
+
+export async function saveSettings(fd: FormData) {
+  await requireAdmin();
+  const back = '/admin/settings';
+  const numbers = ['cny_rate', 'service_fee', 'referral_bonus'];
+  const texts = ['delivery_methods', 'warehouse_address', 'topup_instructions'];
+  const rows: { key: string; value: unknown }[] = [];
+  for (const k of numbers) {
+    const v = num(fd, k);
+    if (!Number.isFinite(v) || v < 0) fail(back, `Некорректное значение: ${k}`);
+    rows.push({ key: k, value: v });
+  }
+  for (const k of texts) rows.push({ key: k, value: String(fd.get(k) ?? '').trim() });
+  const { error } = await db().from('settings').upsert(rows, { onConflict: 'key' });
+  if (error) fail(back, 'Не удалось сохранить настройки');
+  revalidatePath('/', 'layout');
+  done(back, 'Настройки сохранены');
+}
