@@ -94,3 +94,20 @@ export function KV({ k, children }: { k: string; children: ReactNode }) {
     </div>
   );
 }
+/** Верхний переключатель объединённой вкладки: Заказы · Склад · Отправления. */
+export function Sections({ active }: { active: 'orders' | 'warehouse' | 'shipments' }) {
+  const items = [
+    { key: 'orders', href: '/orders', label: 'Заказы' },
+    { key: 'warehouse', href: '/warehouse', label: 'Склад' },
+    { key: 'shipments', href: '/shipments', label: 'Отправления' },
+  ];
+  return (
+    <div className="sections">
+      {items.map((i) => (
+        <Link key={i.key} href={i.href} className={i.key === active ? 'active' : ''}>
+          {i.label}
+        </Link>
+      ))}
+    </div>
+  );
+}

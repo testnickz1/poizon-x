@@ -16,7 +16,7 @@ export default function TgInit() {
     const tg = (window as unknown as { Telegram?: { WebApp?: TgWebApp } }).Telegram?.WebApp;
     if (!tg) return;
     const css = getComputedStyle(document.documentElement);
-    const bg = css.getPropertyValue('--bg').trim() || '#0e0f13';
+    const bg = css.getPropertyValue('--bg').trim() || '#061317';
     const elev = css.getPropertyValue('--bg-elev').trim() || bg;
     try {
       tg.ready();

@@ -1,22 +1,22 @@
 :root {
-  --bg: #0e0f13;
-  --bg-elev: #171920;
-  --bg-elev-2: #20232d;
-  --line: #2a2d38;
-  --text: #f2f3f7;
-  --muted: #8f94a3;
-  --accent: #c8ff3d;
-  --accent-ink: #11140a;
+  --bg: #061317;
+  --bg-elev: #0c1f25;
+  --bg-elev-2: #12303a;
+  --line: #17404a;
+  --text: #eef9fa;
+  --muted: #7fa3a9;
+  --accent: #21d4d0;
+  --accent-ink: #03181b;
   --ok: #4ade80;
   --ok-bg: rgba(74, 222, 128, 0.14);
   --warn: #fbbf24;
   --warn-bg: rgba(251, 191, 36, 0.14);
   --bad: #f87171;
   --bad-bg: rgba(248, 113, 113, 0.14);
-  --neutral-bg: rgba(143, 148, 163, 0.16);
+  --neutral-bg: rgba(127, 163, 169, 0.18);
   --tg: #229ed9;
-  --balance-from: #1d2410;
-  --balance-line: #34401a;
+  --balance-from: #0f4047;
+  --balance-line: #1b6a72;
   --radius: 16px;
   --radius-sm: 10px;
   --font-head: var(--font-unbounded), system-ui, sans-serif;
@@ -179,3 +179,7 @@ th { color: var(--muted); font-size: 12px; font-weight: 700; text-transform: upp
 tbody tr:hover { background: var(--bg-elev); }
 .inline-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
 .inline-form .field { min-width: 120px; flex: 1; }
+/* Переключатель разделов объединённой вкладки */
+.sections { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; background: var(--bg-elev); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 14px; }
+.sections a { text-align: center; padding: 10px 6px; border-radius: 10px; font-weight: 800; font-size: 14px; color: var(--muted); }
+.sections a.active { background: var(--accent); color: var(--accent-ink); }

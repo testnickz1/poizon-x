@@ -3,7 +3,7 @@ import { Truck } from 'lucide-react';
 import { requireUser } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { SHIPMENT_STATUS, ACTIVE_SHIPMENT_STATUSES, dateRu, kg, money } from '@/lib/format';
-import { Badge, Empty, Tabs, Title } from '@/components/ui';
+import { Badge, Empty, Sections, Tabs, Title } from '@/components/ui';
 
 export default async function ShipmentsPage({ searchParams }: { searchParams: { tab?: string } }) {
   const u = await requireUser();
@@ -17,6 +17,7 @@ export default async function ShipmentsPage({ searchParams }: { searchParams: { 
 
   return (
     <>
+      <Sections active="shipments" />
       <Title action={<Link href="/shipments/new" className="btn primary sm">+ Отправить</Link>}>Отправления</Title>
       <Tabs
         items={[

@@ -3,7 +3,7 @@ import { Package, Truck } from 'lucide-react';
 import { requireUser } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { PARCEL_STATUS, dateRu, kg } from '@/lib/format';
-import { Badge, Empty, Photos, Tabs, Title } from '@/components/ui';
+import { Badge, Empty, Photos, Sections, Tabs, Title } from '@/components/ui';
 
 export default async function WarehousePage({ searchParams }: { searchParams: { tab?: string } }) {
   const u = await requireUser();
@@ -22,6 +22,7 @@ export default async function WarehousePage({ searchParams }: { searchParams: { 
 
   return (
     <>
+      <Sections active="warehouse" />
       <Title action={<Link href="/warehouse/new" className="btn primary sm">+ Самовыкуп</Link>}>Склад</Title>
       <Tabs
         items={[

@@ -2,14 +2,13 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LayoutDashboard, ShoppingBag, Package, Truck, Menu } from 'lucide-react';
+import { LayoutDashboard, Package, Menu } from 'lucide-react';
 
+// «Заказы» объединяют заказы, склад и отправления — все три раздела подсвечивают одну вкладку.
 const TABS = [
-  { href: '/home', label: 'Обзор', Icon: LayoutDashboard },
-  { href: '/orders', label: 'Заказы', Icon: ShoppingBag },
-  { href: '/warehouse', label: 'Склад', Icon: Package },
-  { href: '/shipments', label: 'Отправления', Icon: Truck },
-  { href: '/more', label: 'Ещё', Icon: Menu },
+  { href: '/home', label: 'Обзор', Icon: LayoutDashboard, match: ['/home'] },
+  { href: '/orders', label: 'Заказы', Icon: Package, match: ['/orders', '/warehouse', '/shipments'] },
+  { href: '/more', label: 'Ещё', Icon: Menu, match: ['/more'] },
 ];
 
 export default function BottomNav() {
@@ -17,8 +16,8 @@ export default function BottomNav() {
   return (
     <nav className="bottom-nav">
       <div>
-        {TABS.map(({ href, label, Icon }) => (
-          <Link key={href} href={href} className={path === href || path.startsWith(href + '/') ? 'active' : ''}>
+        {TABS.map(({ href, label, Icon, match }) => (
+          <Link key={href} href={href} className={match.some((m) => path === m || path.startsWith(m + '/')) ? 'active' : ''}>
             <Icon size={22} />
             {label}
           </Link>
