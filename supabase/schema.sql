@@ -174,6 +174,12 @@ alter table settings enable row level security;
 
 revoke execute on function apply_tx(uuid, numeric, text, text, uuid, uuid) from public, anon, authenticated;
 
+-- Права только для серверной роли (в проектах с отключённым автодоступом Data API они нужны явно).
+-- anon и authenticated прав не получают.
+grant usage on schema public to service_role;
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+grant execute on function apply_tx(uuid, numeric, text, text, uuid, uuid) to service_role;
 -- Хранилище фото
 insert into storage.buckets (id, name, public)
 values ('photos', 'photos', true)
