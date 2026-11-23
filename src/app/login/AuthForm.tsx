@@ -79,6 +79,8 @@ export default function AuthForm({ brand, prefix, manager, initialRef }: { brand
   if (booting) {
     return (
       <div className="auth center">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src="/logo.jpg" alt={brand} className="logo-lg" width={112} height={112} />
         <p className="muted">Загрузка…</p>
       </div>
     );
