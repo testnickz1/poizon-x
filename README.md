@@ -61,6 +61,14 @@ vercel --prod
 
 Или импортируйте репозиторий на [vercel.com/new](https://vercel.com/new) и заполните Environment Variables. Лимит тела server action — 4 МБ (`next.config.mjs`); лимит Vercel около 4.5 МБ, поэтому загружайте фото небольшими пачками.
 
+## 5а. Netlify (рабочий вариант)
+
+Проект развёрнут на Netlify: https://poizon-x-cargo.netlify.app (репозиторий testnickz1/poizon-x, ветка main, автодеплой на каждый коммит).
+
+- Переменные окружения: Project configuration → Environment variables → Import from a .env file. Адрес приложения: NEXT_PUBLIC_APP_URL=https://poizon-x-cargo.netlify.app. После изменения переменных запустите Deploys → Trigger deploy → Deploy project without cache (NEXT_PUBLIC_* вшиваются при сборке).
+- Новые проекты Netlify приватные по умолчанию: нажмите Make public, иначе Telegram не откроет приложение.
+- Сканер секретов Netlify блокирует сборку, если публичные значения (название бренда и т. п.) совпадают с переменными. Список исключений лежит в netlify.toml (SECRETS_SCAN_OMIT_KEYS); при добавлении новой публичной переменной внесите её туда.
+
 ## 6. Включение бота
 
 После деплоя один раз откройте в браузере:
