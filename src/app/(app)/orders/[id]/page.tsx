@@ -1,0 +1,93 @@
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { requireUser } from '@/lib/auth';
+import { db } from '@/lib/db';
+import { ORDER_STATUS, ORDER_FLOW, PLATFORMS, cny, dateRu, money } from '@/lib/format';
+import { payOrder, cancelOrder } from '../../actions';
+import Submit from '@/components/Submit';
+import { Badge, Flash, KV, Photos, Timeline, Title } from '@/components/ui';
+
+export default async function OrderPage({ params, searchParams }: { params: { id: string }; searchParams: { error?: string } }) {
+  const u = await requireUser();
+  const { data: o } = await db().from('orders').select('*').eq('id', params.id).eq('user_id', u.id).maybeSingle();
+  if (!o) notFound();
+  const st = ORDER_STATUS[o.status];
+  const steps = ORDER_FLOW.map((k) => ({ key: k, label: ORDER_STATUS[k].label }));
+  const priced = o.price_cny != null && o.total_rub != null;
+
+  return (
+    <div className="stack">
+      <Title action={<Badge tone={st.tone}>{st.label}</Badge>}>Заказ #{o.no}</Title>
+      <Flash error={searchParams.error} />
+
+      <div className="card">
+        <a href={o.url} target="_blank" rel="noreferrer" className="break small" style={{ color: 'var(--accent)' }}>
+          {o.url}
+        </a>
+        {o.title && <h3 style={{ marginTop: 8 }}>{o.title}</h3>}
+        <div className="mt">
+          <KV k="Площадка">{PLATFORMS[o.platform] ?? o.platform}</KV>
+          {o.variant && <KV k="Вариант">{o.variant}</KV>}
+          <KV k="Количество">{o.qty} шт.</KV>
+          <KV k="Создан">{dateRu(o.created_at)}</KV>
+        </div>
+        {o.comment && <p className="small muted" style={{ marginTop: 6 }}>Ваш комментарий: {o.comment}</p>}
+      </div>
+
+      {priced && (
+        <div className="card">
+          <h3>Расчёт</h3>
+          <div className="mt">
+            <KV k="Цена за шт.">{cny(o.price_cny)}</KV>
+            <KV k="Количество">× {o.qty}</KV>
+            <KV k="Курс">{o.rate} ₽</KV>
+            <KV k="Комиссия">{money(o.service_fee)}</KV>
+            <KV k="Итого"><b style={{ fontSize: 18 }}>{money(o.total_rub)}</b></KV>
+          </div>
+        </div>
+      )}
+
+      {o.manager_note && (
+        <div className="card">
+          <div className="small muted">Комментарий менеджера</div>
+          <p className="pre">{o.manager_note}</p>
+        </div>
+      )}
+
+      {o.status === 'priced' && (
+        <form action={payOrder} className="card stack">
+          <input type="hidden" name="id" value={o.id} />
+          <Submit confirm={`Списать ${money(o.total_rub)} с баланса?`}>Оплатить {money(o.total_rub)} с баланса</Submit>
+          <div className="small muted center">
+            На балансе {money(u.balance)} · <Link href="/more/balance" style={{ color: 'var(--accent)' }}>Пополнить</Link>
+          </div>
+        </form>
+      )}
+
+      {o.photo_urls?.length > 0 && (
+        <div className="card">
+          <h3>Фото</h3>
+          <Photos urls={o.photo_urls} />
+        </div>
+      )}
+
+      {o.status !== 'cancelled' && (
+        <div className="card">
+          <h3 style={{ marginBottom: 12 }}>Статус</h3>
+          <Timeline steps={steps} current={o.status} />
+        </div>
+      )}
+
+      {o.status === 'at_warehouse' && (
+        <Link href="/shipments/new" className="btn primary block">Создать отправление</Link>
+      )}
+
+      {(o.status === 'new' || o.status === 'priced') && (
+        <form action={cancelOrder}>
+          <input type="hidden" name="id" value={o.id} />
+          <Submit className="btn danger block" confirm="Отменить заказ?">Отменить заказ</Submit>
+        </form>
+      )}
+    </div>
+  );
+}
