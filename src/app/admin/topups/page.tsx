@@ -8,7 +8,7 @@ import { Badge, Flash, Tabs } from '@/components/ui';
 
 export default async function AdminTopups({ searchParams }: { searchParams: { tab?: string; error?: string; ok?: string } }) {
   const tab = searchParams.tab === 'all' ? 'all' : 'pending';
-  let q = db().from('topups').select('*,users!inner(id,client_no,name)').order('created_at', { ascending: false }).limit(200);
+  let q = db().from('topups').select('*,users!topups_user_id_fkey!inner(id,client_no,name)').order('created_at', { ascending: false }).limit(200);
   if (tab === 'pending') q = q.eq('status', 'pending');
   const { data } = await q;
   const rows = (data ?? []) as unknown as {
