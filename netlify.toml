@@ -1,0 +1,5 @@
+# Netlify сканирует сборку на «секреты». Эти переменные публичные (они попадают в HTML/клиентский код)
+# и не являются секретами, поэтому исключены из проверки. Настоящие секреты (токен бота, ключ Supabase,
+# SESSION_SECRET, TELEGRAM_WEBHOOK_SECRET) по-прежнему сканируются.
+[build.environment]
+  SECRETS_SCAN_OMIT_KEYS = "NEXT_PUBLIC_BRAND_NAME,NEXT_PUBLIC_CLIENT_PREFIX,NEXT_PUBLIC_APP_URL,NEXT_PUBLIC_SUPPORT_CHAT,NEXT_PUBLIC_CHANNEL,NEXT_PUBLIC_MANAGER,SUPABASE_URL,TELEGRAM_BOT_USERNAME"
