@@ -85,7 +85,7 @@ export default async function HomePage() {
         </Link>
       </div>
 
-      <h2 style={{ marginTop: 6 }}>Сейчас в работе</h2>
+      <h2 style={{ marginTop: 2 }}>Сейчас в работе</h2>
       {work.length === 0 ? (
         <Empty icon={<Inbox />} title="Пока ничего в работе" text="Вставьте ссылку на товар — мы выкупим его и доставим" href="/orders/new" action="Выкуп по ссылке" />
       ) : (
