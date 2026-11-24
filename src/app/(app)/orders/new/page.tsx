@@ -17,14 +17,27 @@ export default async function NewOrderPage({ searchParams }: { searchParams: { e
           <input type="url" name="url" placeholder="https://" required pattern="https://.*" />
           <span className="xs">Taobao, Tmall, 1688, Weidian, Pinduoduo, JD, Poizon</span>
         </label>
-        <label className="field">
-          <span>Размер / цвет / вариант</span>
-          <input type="text" name="variant" placeholder="Например: чёрный, размер 42" />
-        </label>
-        <label className="field">
-          <span>Количество</span>
-          <input type="number" name="qty" defaultValue={1} min={1} step={1} required />
-        </label>
+        <div className="inline-form">
+          <label className="field">
+            <span>Размер</span>
+            <input type="text" name="size" placeholder="Например: 42 или XL" autoComplete="off" />
+          </label>
+          <label className="field">
+            <span>Цвет</span>
+            <input type="text" name="color" placeholder="Например: чёрный" autoComplete="off" />
+          </label>
+        </div>
+        <div className="inline-form">
+          <label className="field">
+            <span>Стоимость за 1 шт., ¥ *</span>
+            <input type="number" name="price_cny" min="0.01" step="0.01" inputMode="decimal" placeholder="Например: 299" required />
+          </label>
+          <label className="field">
+            <span>Количество *</span>
+            <input type="number" name="qty" defaultValue={1} min={1} step={1} inputMode="numeric" required />
+          </label>
+        </div>
+        <p className="xs muted" style={{ marginTop: -2 }}>Цена в юанях со страницы товара. Менеджер проверит её и пришлёт точный расчёт в рублях.</p>
         <label className="field">
           <span>Комментарий менеджеру</span>
           <textarea name="comment" placeholder="Пожелания по заказу" />

@@ -17,8 +17,10 @@ export async function createOrder(fd: FormData) {
   const u = await requireUser();
   const url = str(fd, 'url');
   const qty = Math.floor(num(fd, 'qty'));
+  const price = num(fd, 'price_cny');
   if (!/^https:\/\/\S+$/i.test(url)) fail('/orders/new', 'Ссылка должна начинаться с https://');
   if (!Number.isFinite(qty) || qty < 1) fail('/orders/new', 'Количество — не меньше 1');
+  if (!Number.isFinite(price) || price <= 0) fail('/orders/new', 'Укажите стоимость товара за 1 шт. в юанях');
 
   const { data, error } = await db()
     .from('orders')
@@ -26,7 +28,9 @@ export async function createOrder(fd: FormData) {
       user_id: u.id,
       url,
       platform: platformFromUrl(url),
-      variant: str(fd, 'variant') || null,
+      size: str(fd, 'size') || null,
+      color: str(fd, 'color') || null,
+      client_price_cny: Math.round(price * 100) / 100,
       qty,
       comment: str(fd, 'comment') || null,
     })
@@ -34,7 +38,7 @@ export async function createOrder(fd: FormData) {
     .single();
   if (error || !data) fail('/orders/new', 'Не удалось создать заказ. Попробуйте ещё раз.');
 
-  await notifyStaff(`🛒 Новый заказ #${data.no} · ${clientCode(u.client_no)}\n${url}`);
+  await notifyStaff(`🛒 Новый заказ #${data.no} · ${clientCode(u.client_no)}\n${url}\n¥${price} × ${qty}`);
   revalidatePath('/orders');
   redirect(`/orders/${data.id}`);
 }

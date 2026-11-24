@@ -27,7 +27,10 @@ export default async function OrderPage({ params, searchParams }: { params: { id
         {o.title && <h3 style={{ marginTop: 8 }}>{o.title}</h3>}
         <div className="mt">
           <KV k="Площадка">{PLATFORMS[o.platform] ?? o.platform}</KV>
+          {o.size && <KV k="Размер">{o.size}</KV>}
+          {o.color && <KV k="Цвет">{o.color}</KV>}
           {o.variant && <KV k="Вариант">{o.variant}</KV>}
+          {o.client_price_cny != null && <KV k="Цена по вашим данным">{cny(o.client_price_cny)} за шт.</KV>}
           <KV k="Количество">{o.qty} шт.</KV>
           <KV k="Создан">{dateRu(o.created_at)}</KV>
         </div>

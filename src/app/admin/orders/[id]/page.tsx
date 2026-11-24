@@ -27,7 +27,10 @@ export default async function AdminOrder({ params, searchParams }: { params: { i
           <a href={o.url} target="_blank" rel="noreferrer" className="break small" style={{ color: 'var(--accent)' }}>{o.url}</a>
           <div className="mt">
             <KV k="Площадка">{PLATFORMS[o.platform] ?? o.platform}</KV>
-            <KV k="Вариант">{o.variant || '—'}</KV>
+            <KV k="Размер">{o.size || '—'}</KV>
+            <KV k="Цвет">{o.color || '—'}</KV>
+            {o.variant && <KV k="Вариант (старый формат)">{o.variant}</KV>}
+            <KV k="Цена от клиента">{o.client_price_cny != null ? cny(o.client_price_cny) + ' за шт.' : '—'}</KV>
             <KV k="Количество">{o.qty} шт.</KV>
             <KV k="Создан">{dateRu(o.created_at)}</KV>
             {o.total_rub != null && <KV k="Итого">{money(o.total_rub)}</KV>}
@@ -49,7 +52,7 @@ export default async function AdminOrder({ params, searchParams }: { params: { i
           <input type="hidden" name="id" value={o.id} />
           <label className="field"><span>Название товара</span><input type="text" name="title" defaultValue={o.title ?? ''} /></label>
           <div className="inline-form">
-            <label className="field"><span>Цена за шт., ¥</span><input type="number" step="0.01" min="0" name="price_cny" defaultValue={o.price_cny ?? ''} required /></label>
+            <label className="field"><span>Цена за шт., ¥</span><input type="number" step="0.01" min="0" name="price_cny" defaultValue={o.price_cny ?? o.client_price_cny ?? ''} required /></label>
             <label className="field"><span>Курс</span><input type="number" step="0.0001" min="0" name="rate" defaultValue={o.rate ?? s.cny_rate} required /></label>
             <label className="field"><span>Комиссия, ₽</span><input type="number" step="1" min="0" name="service_fee" defaultValue={o.service_fee ?? s.service_fee} required /></label>
           </div>
