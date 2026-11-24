@@ -481,3 +481,32 @@ export async function deleteRule(fd: FormData) {
   revalidatePath('/admin/settings');
   done('/admin/settings', 'Правило удалено');
 }
+
+/* ======================= Тарифы доставки ======================= */
+
+export async function saveTariff(fd: FormData) {
+  await requireAdmin();
+  const back = '/admin/settings';
+  const id = str(fd, 'id');
+  const name = str(fd, 'name');
+  const perKg = num(fd, 'per_kg');
+  const minRaw = str(fd, 'min_cost');
+  const minCost = minRaw === '' ? 0 : num(fd, 'min_cost');
+  if (!name) fail(back, 'Укажите название тарифа');
+  if (!Number.isFinite(perKg) || perKg < 0) fail(back, 'Укажите стоимость за 1 кг');
+  if (!Number.isFinite(minCost) || minCost < 0) fail(back, 'Минимальная стоимость — не меньше 0');
+  const sortRaw = Math.floor(num(fd, 'sort'));
+  const row = { name, per_kg: round2(perKg), min_cost: round2(minCost), active: fd.get('active') === 'on', sort: Number.isFinite(sortRaw) ? sortRaw : 0 };
+  const { error } = id ? await db().from('delivery_tariffs').update(row).eq('id', id) : await db().from('delivery_tariffs').insert(row);
+  if (error) fail(back, 'Не удалось сохранить тариф');
+  revalidatePath(back);
+  done(back, id ? 'Тариф сохранён' : 'Тариф добавлен');
+}
+
+export async function deleteTariff(fd: FormData) {
+  await requireAdmin();
+  const id = str(fd, 'id');
+  if (id) await db().from('delivery_tariffs').delete().eq('id', id);
+  revalidatePath('/admin/settings');
+  done('/admin/settings', 'Тариф удалён');
+}

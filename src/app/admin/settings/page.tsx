@@ -2,7 +2,7 @@ import { requireAdmin } from '@/lib/auth';
 import { getSettings } from '@/lib/settings';
 import { db } from '@/lib/db';
 import { FEE_TYPES } from '@/lib/commission';
-import { saveSettings, saveRule, deleteRule } from '../actions';
+import { saveSettings, saveRule, deleteRule, saveTariff, deleteTariff } from '../actions';
 import Submit from '@/components/Submit';
 import { Flash, Title } from '@/components/ui';
 
@@ -49,10 +49,36 @@ function RuleForm({ r }: { r?: RuleRow }) {
   );
 }
 
+type TariffRow = { id: string; name: string; per_kg: number; min_cost: number; active: boolean; sort: number };
+
+function TariffForm({ t }: { t?: TariffRow }) {
+  return (
+    <form action={saveTariff} className="card stack">
+      {t && <input type="hidden" name="id" value={t.id} />}
+      <div className="inline-form">
+        <label className="field"><span>Название способа</span><input type="text" name="name" defaultValue={t?.name ?? ''} required placeholder="Например: Авиа — 7–12 дней" /></label>
+        <label className="field"><span>Стоимость за 1 кг, ₽</span><input type="number" step="0.01" min="0" name="per_kg" defaultValue={t ? Number(t.per_kg) : ''} required /></label>
+        <label className="field"><span>Минимум за отправление, ₽</span><input type="number" step="0.01" min="0" name="min_cost" defaultValue={t ? Number(t.min_cost) : 0} /></label>
+      </div>
+      <div className="row between wrap">
+        <label className="check"><input type="checkbox" name="active" defaultChecked={t ? t.active : true} /><span>Действует</span></label>
+        <label className="field" style={{ maxWidth: 110 }}><span>Порядок</span><input type="number" step="1" name="sort" defaultValue={t?.sort ?? 0} /></label>
+        <div className="row">
+          <Submit className="btn primary">{t ? 'Сохранить' : 'Добавить тариф'}</Submit>
+          {t && <Submit className="btn danger" formAction={deleteTariff} confirm="Удалить тариф?" pendingText="…">Удалить</Submit>}
+        </div>
+      </div>
+    </form>
+  );
+}
+
 export default async function AdminSettings({ searchParams }: { searchParams: { error?: string; ok?: string } }) {
   await requireAdmin();
   const s = await getSettings();
-  const { data: rules } = await db().from('commission_rules').select('*').order('sort').order('min_kg');
+  const [{ data: rules }, { data: tariffs }] = await Promise.all([
+    db().from('commission_rules').select('*').order('sort').order('min_kg'),
+    db().from('delivery_tariffs').select('*').order('sort').order('name'),
+  ]);
   return (
     <div className="stack">
       <Title>Настройки</Title>
@@ -90,6 +116,18 @@ export default async function AdminSettings({ searchParams }: { searchParams: { 
       ))}
       <h3 style={{ marginTop: 4 }}>Новое правило</h3>
       <RuleForm />
+
+      <h2 style={{ marginTop: 10 }}>Тарифы доставки</h2>
+      <p className="small muted">
+        По этим тарифам считает доставку калькулятор цен у клиентов и подсказка при расчёте отправления: стоимость за 1 кг, но не меньше минимума.
+        Название способа должно совпадать с названием в «Способы доставки», тогда подсказка в расчёте отправления подставится сама.
+      </p>
+      {(tariffs ?? []).length === 0 && <div className="card small muted">Тарифов пока нет. Пока их нет, калькулятор не учитывает доставку.</div>}
+      {((tariffs ?? []) as TariffRow[]).map((t) => (
+        <TariffForm key={t.id} t={t} />
+      ))}
+      <h3 style={{ marginTop: 4 }}>Новый тариф</h3>
+      <TariffForm />
     </div>
   );
 }

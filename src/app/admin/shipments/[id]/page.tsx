@@ -13,12 +13,16 @@ import { Badge, Flash, KV, Photos, Title } from '@/components/ui';
 export default async function AdminShipment({ params, searchParams }: { params: { id: string }; searchParams: { error?: string; ok?: string } }) {
   const { data: s } = await db().from('shipments').select('*').eq('id', params.id).maybeSingle();
   if (!s) notFound();
-  const [{ data: user }, { data: parcels }, { data: rulesData }, settings] = await Promise.all([
+  const [{ data: user }, { data: parcels }, { data: rulesData }, settings, { data: tariffsData }] = await Promise.all([
     db().from('users').select('*').eq('id', s.user_id).single(),
     db().from('parcels').select('id,no,title,weight_kg,photo_urls,order_id').eq('shipment_id', s.id),
     db().from('commission_rules').select('*').eq('active', true).order('sort').order('min_kg'),
     getSettings(),
+    db().from('delivery_tariffs').select('name,per_kg,min_cost').eq('active', true),
   ]);
+  // Тариф доставки по способу, который выбрал клиент (совпадение названия)
+  const tariffRow = (tariffsData ?? []).find((t) => t.name.trim() === (s.method ?? '').trim());
+  const tariff = tariffRow ? { name: tariffRow.name, per_kg: Number(tariffRow.per_kg), min_cost: Number(tariffRow.min_cost) } : null;
   const u = user as User;
   const rules: Rule[] = (rulesData ?? []).map((r) => ({
     id: r.id,
@@ -88,6 +92,7 @@ export default async function AdminShipment({ params, searchParams }: { params: 
           defaultWeight={Number(s.weight_kg ?? total) || 0}
           insurancePct={settings.insurance_percent}
           fallbackFee={settings.service_fee}
+          tariff={tariff}
           initial={{
             delivery: s.delivery_rub != null ? Number(s.delivery_rub) : null,
             insurance: s.insurance_rub != null ? Number(s.insurance_rub) : null,

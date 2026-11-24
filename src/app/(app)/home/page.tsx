@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { ShoppingBag, Send, MessageCircle, Megaphone, Wallet, MapPin, Inbox } from 'lucide-react';
+import { ShoppingBag, Send, Calculator, MessageCircle, Megaphone, Wallet, MapPin, Inbox } from 'lucide-react';
 import { requireUser } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { clientCode, SUPPORT_CHAT, CHANNEL } from '@/lib/config';
@@ -82,6 +82,9 @@ export default async function HomePage() {
         </Link>
         <Link href="/shipments/new" className="tile">
           <Send size={24} /> Отправить
+        </Link>
+        <Link href="/calculator" className="tile">
+          <Calculator size={24} /> Калькулятор
         </Link>
       </div>
 

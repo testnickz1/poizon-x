@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Submit from './Submit';
 import { matchRules, ruleFee, ruleRange, ruleValueLabel, round2, type Rule } from '@/lib/commission';
+import { deliveryCost } from '@/lib/pricing';
 
 const fmt = (n: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(n);
 const toNum = (s: string) => {
@@ -18,11 +19,12 @@ type Props = {
   defaultWeight: number;
   insurancePct: number;
   fallbackFee: number;
+  tariff?: { name: string; per_kg: number; min_cost: number } | null; // тариф доставки по способу отправления
   initial: { delivery: number | null; insurance: number | null; commission: number | null; category: string | null; ruleId: string | null };
 };
 
 /** Расчёт отправления: доставка + страховка + комиссия. Комиссия подсказывается по виду товара и весу. */
-export default function ShipmentCalc({ action, shipmentId, rules, goodsRub, defaultWeight, insurancePct, fallbackFee, initial }: Props) {
+export default function ShipmentCalc({ action, shipmentId, rules, goodsRub, defaultWeight, insurancePct, fallbackFee, tariff = null, initial }: Props) {
   const [weight, setWeight] = useState(defaultWeight ? String(defaultWeight) : '');
   const [category, setCategory] = useState(initial.category ?? '');
   const [ruleId, setRuleId] = useState(initial.ruleId ?? '');
@@ -32,6 +34,7 @@ export default function ShipmentCalc({ action, shipmentId, rules, goodsRub, defa
   );
   const [commission, setCommission] = useState(initial.commission != null ? String(initial.commission) : '');
   const [touched, setTouched] = useState(initial.commission != null);
+  const [deliveryTouched, setDeliveryTouched] = useState(initial.delivery != null);
 
   const categories = useMemo(() => Array.from(new Set(rules.map((r) => r.category).filter((c): c is string => !!c))), [rules]);
   const w = toNum(weight);
@@ -42,6 +45,11 @@ export default function ShipmentCalc({ action, shipmentId, rules, goodsRub, defa
   useEffect(() => {
     if (!touched) setCommission(w > 0 || chosen ? String(suggested) : '');
   }, [suggested, touched, w, chosen]);
+
+  // Доставка по тарифу способа отправления, пока менеджер не ввёл свою сумму
+  useEffect(() => {
+    if (!deliveryTouched && tariff && w > 0) setDelivery(String(deliveryCost(tariff, w)));
+  }, [deliveryTouched, tariff, w]);
 
   const total = round2(toNum(delivery) + toNum(insurance) + toNum(commission));
 
@@ -81,8 +89,8 @@ export default function ShipmentCalc({ action, shipmentId, rules, goodsRub, defa
 
       <div className="inline-form">
         <label className="field">
-          <span>Доставка, ₽</span>
-          <input type="number" step="0.01" min="0" name="delivery" value={delivery} onChange={(e) => setDelivery(e.target.value)} />
+          <span>Доставка, ₽{tariff && !deliveryTouched ? ' (по тарифу)' : ''}</span>
+          <input type="number" step="0.01" min="0" name="delivery" value={delivery} onChange={(e) => { setDelivery(e.target.value); setDeliveryTouched(true); }} />
         </label>
         <label className="field">
           <span>Страховка, ₽</span>

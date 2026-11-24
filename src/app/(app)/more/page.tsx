@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { MapPin, Warehouse, Wallet, Gift, Bell, Send, MessageCircle, Megaphone, UserRound, ChevronRight, Shield, LogOut } from 'lucide-react';
+import { MapPin, Warehouse, Wallet, Gift, Bell, Send, MessageCircle, Megaphone, UserRound, ChevronRight, Shield, LogOut, Calculator } from 'lucide-react';
 import { requireUser } from '@/lib/auth';
 import { clientCode, SUPPORT_CHAT, CHANNEL, MANAGER } from '@/lib/config';
 import { money } from '@/lib/format';
@@ -29,6 +29,7 @@ export default async function MorePage() {
 
       <h3 className="muted">Аккаунт</h3>
       <div className="card menu">
+        <Link href="/calculator"><Calculator size={20} /><span className="grow">Калькулятор цен</span><ChevronRight size={18} /></Link>
         <Link href="/more/addresses"><MapPin size={20} /><span className="grow">Мои адреса доставки</span><ChevronRight size={18} /></Link>
         <Link href="/more/warehouse-address"><Warehouse size={20} /><span className="grow">Адрес склада в Китае ({code})</span><ChevronRight size={18} /></Link>
         <Link href="/more/balance"><Wallet size={20} /><span className="grow">Баланс</span><b>{money(u.balance)}</b><ChevronRight size={18} /></Link>

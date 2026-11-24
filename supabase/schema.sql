@@ -201,6 +201,19 @@ create table if not exists commission_rules (
 alter table commission_rules enable row level security;
 grant all on commission_rules to service_role;
 
+-- Тарифы доставки: калькулятор цен и подсказка доставки при расчёте отправления
+create table if not exists delivery_tariffs (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  per_kg numeric(12,2) not null check (per_kg >= 0),
+  min_cost numeric(12,2) not null default 0 check (min_cost >= 0),
+  active boolean not null default true,
+  sort int not null default 0,
+  created_at timestamptz not null default now()
+);
+alter table delivery_tariffs enable row level security;
+grant all on delivery_tariffs to service_role;
+
 -- Разбивка стоимости отправления: доставка + страховка + комиссия
 alter table shipments
   add column if not exists delivery_rub numeric(12,2),
