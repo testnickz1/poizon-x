@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 
 // Волна от места нажатия на всех интерактивных элементах (кнопки, плитки, вкладки, пункты меню).
-const SELECTOR = '.btn, .tile, .tg-card, .copy, .tabs a, .sections a, .seg button, .bottom-nav a, .card.link, .menu > a, .menu form > button, .admin-nav a';
+const SELECTOR = '.btn, .tile, .tg-card, .copy, .tabs a, .sections a, .seg button, .bottom-nav a, .card.link, .menu > a, .menu form > button, .admin-nav a, .chip';
 
 export default function Fx() {
   useEffect(() => {
