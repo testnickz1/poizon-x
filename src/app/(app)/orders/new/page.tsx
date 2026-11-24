@@ -2,6 +2,7 @@ import { requireUser } from '@/lib/auth';
 import { getSettings } from '@/lib/settings';
 import { createOrder } from '../../actions';
 import Submit from '@/components/Submit';
+import OrderEstimate from '@/components/OrderEstimate';
 import { Flash, Title } from '@/components/ui';
 
 export default async function NewOrderPage({ searchParams }: { searchParams: { error?: string } }) {
@@ -38,6 +39,7 @@ export default async function NewOrderPage({ searchParams }: { searchParams: { e
           </label>
         </div>
         <p className="xs muted" style={{ marginTop: -2 }}>Цена в юанях со страницы товара. Менеджер проверит её и пришлёт точный расчёт в рублях.</p>
+        <OrderEstimate rate={s.cny_rate} fee={s.service_fee} />
         <label className="field">
           <span>Комментарий менеджеру</span>
           <textarea name="comment" placeholder="Пожелания по заказу" />

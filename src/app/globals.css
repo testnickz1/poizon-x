@@ -262,3 +262,6 @@ tbody tr:hover { background: var(--bg-elev); }
 @media (prefers-reduced-motion: reduce) {
   .sticker img, .btn.primary, .btn.primary::after, .btn:disabled, .bottom-nav a.active svg { animation: none !important; }
 }
+/* Примерная стоимость на форме заказа */
+.estimate { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.estimate-sum { font-family: var(--font-head); font-size: 18px; color: var(--accent); }
