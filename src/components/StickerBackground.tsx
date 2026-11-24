@@ -7,14 +7,14 @@ import { useEffect, useRef } from 'react';
 type Item = { n: string; x: number; y: number; s: number; r: number; k: number; d: number };
 
 const ITEMS: Item[] = [
-  { n: 'santa', x: 70, y: 40, s: 104, r: -8, k: 0.1, d: 13 },
-  { n: 'vibes', x: 1, y: 150, s: 84, r: -6, k: 0.2, d: 11 },
-  { n: 'script', x: 2, y: 330, s: 112, r: 6, k: 0.16, d: 15 },
-  { n: 'snow', x: 82, y: 400, s: 60, r: 14, k: 0.28, d: 9 },
-  { n: 'gift', x: 62, y: 560, s: 64, r: 10, k: 0.3, d: 10 },
-  { n: 'x', x: 6, y: 600, s: 80, r: -12, k: 0.14, d: 14 },
-  { n: 'tree', x: 80, y: 700, s: 76, r: 5, k: 0.22, d: 12 },
-  { n: 'bubble', x: 32, y: 780, s: 92, r: -5, k: 0.18, d: 16 },
+  { n: 'santa', x: 72, y: 58, s: 104, r: -8, k: 0.1, d: 13 },
+  { n: 'vibes', x: 1, y: 62, s: 84, r: -6, k: 0.2, d: 11 },
+  { n: 'script', x: 2, y: 260, s: 112, r: 6, k: 0.16, d: 15 },
+  { n: 'snow', x: 82, y: 290, s: 60, r: 14, k: 0.28, d: 9 },
+  { n: 'gift', x: 66, y: 450, s: 64, r: 10, k: 0.3, d: 10 },
+  { n: 'x', x: 6, y: 520, s: 80, r: -12, k: 0.14, d: 14 },
+  { n: 'tree', x: 80, y: 620, s: 76, r: 5, k: 0.22, d: 12 },
+  { n: 'bubble', x: 26, y: 690, s: 92, r: -5, k: 0.18, d: 16 },
 ];
 
 export default function StickerBackground() {
@@ -29,13 +29,13 @@ export default function StickerBackground() {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const wide = vw >= 700; // на широком экране стикеры уходят к краям, подальше от колонки приложения
-      const span = vh + 240;
+      const span = vh + 260; // запас по 130 px сверху и снизу: стикер появляется и исчезает за краем экрана
       const sy = reduce ? 0 : window.scrollY;
       ITEMS.forEach((it, i) => {
         const el = refs.current[i];
         if (!el) return;
         const xp = wide ? (it.x < 50 ? it.x * 0.34 : 100 - (100 - it.x) * 0.34) : it.x;
-        const y = ((((it.y * (vh / 800) - sy * it.k) % span) + span) % span) - 120;
+        const y = ((((it.y * (vh / 800) + 130 - sy * it.k) % span) + span) % span) - 130;
         el.style.transform = `translate3d(${(xp / 100) * vw}px, ${y}px, 0)`;
       });
     };
