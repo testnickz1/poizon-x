@@ -5,8 +5,9 @@ export type Rule = {
   id: string;
   name: string;
   category: string | null; // null — подходит любому виду товара
-  min_kg: number;
-  max_kg: number | null; // null — без верхней границы
+  // Устарело: вес больше не влияет на комиссию (колонки остаются в БД, но не используются)
+  min_kg?: number;
+  max_kg?: number | null;
   fee_type: FeeType;
   value: number;
   active?: boolean;
@@ -21,18 +22,24 @@ export const FEE_TYPES: { key: FeeType; label: string }[] = [
 
 export const round2 = (n: number) => Math.round(n * 100) / 100;
 
-/** Подходящие правила, лучшее первым: сначала с совпавшим видом товара, затем с большей нижней границей веса. */
-export function matchRules(rules: Rule[], category: string, weight: number): Rule[] {
+const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
+
+/** Виды товара из правил без повторов (регистр не важен: «Обувь» и «обувь» — один вид). */
+export function uniqueCategories(rules: Rule[]): string[] {
+  const seen = new Map<string, string>();
+  for (const r of rules) {
+    const key = norm(r.category);
+    if (key && !seen.has(key)) seen.set(key, (r.category ?? '').trim());
+  }
+  return Array.from(seen.values());
+}
+
+/** Подходящие правила по виду товара, лучшее первым: правило с совпавшим видом важнее общего (без вида). Диапазонов веса нет. */
+export function matchRules(rules: Rule[], category: string): Rule[] {
   return rules
     .filter((r) => r.active !== false)
-    .filter((r) => r.category == null || r.category === '' || (category !== '' && r.category === category))
-    .filter((r) => weight >= Number(r.min_kg) && (r.max_kg == null || weight < Number(r.max_kg)))
-    .sort((a, b) => {
-      const ac = a.category ? 1 : 0;
-      const bc = b.category ? 1 : 0;
-      if (ac !== bc) return bc - ac;
-      return Number(b.min_kg) - Number(a.min_kg);
-    });
+    .filter((r) => !norm(r.category) || (norm(category) !== '' && norm(r.category) === norm(category)))
+    .sort((a, b) => (b.category ? 1 : 0) - (a.category ? 1 : 0) || (a.sort ?? 0) - (b.sort ?? 0));
 }
 
 /** Сумма комиссии по правилу. goodsRub — стоимость товара в рублях (для процентных правил). */
@@ -41,11 +48,6 @@ export function ruleFee(rule: Rule, weight: number, goodsRub: number): number {
   if (rule.fee_type === 'percent') return round2((goodsRub * v) / 100);
   if (rule.fee_type === 'per_kg') return round2(v * weight);
   return round2(v);
-}
-
-export function ruleRange(r: Pick<Rule, 'min_kg' | 'max_kg'>): string {
-  const min = Number(r.min_kg);
-  return r.max_kg == null ? `от ${min} кг` : `${min}–${Number(r.max_kg)} кг`;
 }
 
 export function ruleValueLabel(r: Pick<Rule, 'fee_type' | 'value'>): string {

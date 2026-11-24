@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Submit from './Submit';
-import { matchRules, ruleFee, ruleRange, ruleValueLabel, round2, type Rule } from '@/lib/commission';
+import { matchRules, ruleFee, ruleValueLabel, round2, uniqueCategories, type Rule } from '@/lib/commission';
 import { deliveryCost } from '@/lib/pricing';
 
 const fmt = (n: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(n);
@@ -36,9 +36,9 @@ export default function ShipmentCalc({ action, shipmentId, rules, goodsRub, defa
   const [touched, setTouched] = useState(initial.commission != null);
   const [deliveryTouched, setDeliveryTouched] = useState(initial.delivery != null);
 
-  const categories = useMemo(() => Array.from(new Set(rules.map((r) => r.category).filter((c): c is string => !!c))), [rules]);
+  const categories = useMemo(() => uniqueCategories(rules), [rules]);
   const w = toNum(weight);
-  const matches = useMemo(() => matchRules(rules, category, w), [rules, category, w]);
+  const matches = useMemo(() => matchRules(rules, category), [rules, category]);
   const chosen = useMemo(() => (ruleId ? rules.find((r) => r.id === ruleId) ?? null : matches[0] ?? null), [ruleId, rules, matches]);
   const suggested = useMemo(() => (chosen ? ruleFee(chosen, w, goodsRub) : fallbackFee), [chosen, w, goodsRub, fallbackFee]);
 
@@ -81,7 +81,7 @@ export default function ShipmentCalc({ action, shipmentId, rules, goodsRub, defa
           <option value="">{matches[0] ? `Авто: ${matches[0].name}` : 'Нет подходящего — стандартная комиссия'}</option>
           {matches.map((r) => (
             <option key={r.id} value={r.id}>
-              {r.name} · {ruleRange(r)} · {ruleValueLabel(r)}
+              {r.name} · {ruleValueLabel(r)}
             </option>
           ))}
         </select>

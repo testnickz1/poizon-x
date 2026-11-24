@@ -23,12 +23,10 @@ function RuleForm({ r }: { r?: RuleRow }) {
     <form action={saveRule} className="card stack">
       {r && <input type="hidden" name="id" value={r.id} />}
       <div className="inline-form">
-        <label className="field"><span>Название</span><input type="text" name="name" defaultValue={r?.name ?? ''} required placeholder="Например: Обувь до 3 кг" /></label>
+        <label className="field"><span>Название</span><input type="text" name="name" defaultValue={r?.name ?? ''} required placeholder="Например: Обувь" /></label>
         <label className="field"><span>Вид товара (пусто — любой)</span><input type="text" name="category" defaultValue={r?.category ?? ''} placeholder="Например: обувь" /></label>
       </div>
       <div className="inline-form">
-        <label className="field"><span>Вес от, кг</span><input type="number" step="0.001" min="0" name="min_kg" defaultValue={r ? Number(r.min_kg) : 0} /></label>
-        <label className="field"><span>Вес до, кг (пусто — без предела)</span><input type="number" step="0.001" min="0" name="max_kg" defaultValue={r?.max_kg != null ? Number(r.max_kg) : ''} /></label>
         <label className="field">
           <span>Как считать</span>
           <select name="fee_type" defaultValue={r?.fee_type ?? 'fixed'}>
@@ -107,8 +105,9 @@ export default async function AdminSettings({ searchParams }: { searchParams: { 
 
       <h2 style={{ marginTop: 10 }}>Виды комиссии</h2>
       <p className="small muted">
-        Комиссия добавляется при расчёте отправления вместе со страховкой и доставкой. Правило подбирается по виду товара и весу посылки: приоритет у правила с
-        совпавшим видом товара и большей нижней границей веса. Менеджер может изменить сумму вручную. Если подходящего правила нет, берётся стандартная комиссия.
+        Комиссия добавляется при расчёте отправления вместе со страховкой и доставкой и подбирается по виду товара (диапазонов веса нет): фиксированная сумма,
+        процент от стоимости товара или ₽ за 1 кг. Правило с совпавшим видом важнее общего (без вида). Менеджер может изменить сумму вручную. Если подходящего
+        правила нет, берётся стандартная комиссия. Вес в калькуляторе нужен для комиссии «за кг» и для доставки (тарифы ниже).
       </p>
       {(rules ?? []).length === 0 && <div className="card small muted">Правил пока нет. Добавьте первое ниже.</div>}
       {((rules ?? []) as RuleRow[]).map((r) => (

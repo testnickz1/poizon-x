@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { estimate, deliveryCost, type EstimateConfig } from '@/lib/pricing';
+import { uniqueCategories } from '@/lib/commission';
 
 const fmt = (n: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(n);
 const fmt2 = (n: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(n);
@@ -18,7 +19,7 @@ export default function PriceCalculator({ config }: { config: EstimateConfig }) 
   const [category, setCategory] = useState('');
   const [tariffId, setTariffId] = useState(config.tariffs[0]?.id ?? '');
 
-  const categories = useMemo(() => Array.from(new Set(config.rules.map((r) => r.category).filter((c): c is string => !!c))), [config.rules]);
+  const categories = useMemo(() => uniqueCategories(config.rules), [config.rules]);
 
   const p = toNum(price);
   const q = Math.max(1, Math.floor(toNum(qty)) || 1);
@@ -97,8 +98,11 @@ export default function PriceCalculator({ config }: { config: EstimateConfig }) 
         ) : (
           <p className="small muted">Введите стоимость товара в юанях, чтобы увидеть расчёт.</p>
         )}
-        {p > 0 && w <= 0 && (
-          <p className="xs muted" style={{ marginTop: 6 }}>Вес не указан: комиссия посчитана по стандартной ставке, доставка не учтена. Укажите вес для точного расчёта.</p>
+        {p > 0 && w <= 0 && (config.tariffs.length > 0 || e.commissionPerKg) && (
+          <p className="xs muted" style={{ marginTop: 6 }}>
+            Вес не указан, поэтому в расчёте нет: {[e.commissionPerKg ? 'комиссии за килограмм' : '', config.tariffs.length > 0 ? 'доставки' : ''].filter(Boolean).join(' и ')}.
+            Укажите вес для точного расчёта.
+          </p>
         )}
         <p className="xs muted" style={{ marginTop: 6 }}>Расчёт примерный. Точную сумму подтвердит менеджер: вес уточняется при взвешивании на складе.</p>
       </div>

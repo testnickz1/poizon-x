@@ -442,16 +442,10 @@ export async function saveRule(fd: FormData) {
   const back = '/admin/settings';
   const id = str(fd, 'id');
   const name = str(fd, 'name');
-  const minRaw = str(fd, 'min_kg');
-  const maxRaw = str(fd, 'max_kg');
-  const min = minRaw === '' ? 0 : num(fd, 'min_kg');
-  const max = maxRaw === '' ? null : num(fd, 'max_kg');
   const value = num(fd, 'value');
   const feeType = str(fd, 'fee_type');
   if (!name) fail(back, 'Укажите название правила');
   if (!FEE_TYPE_KEYS.includes(feeType)) fail(back, 'Выберите тип комиссии');
-  if (!Number.isFinite(min) || min < 0) fail(back, 'Нижняя граница веса — не меньше 0');
-  if (max !== null && (!Number.isFinite(max) || max <= min)) fail(back, 'Верхняя граница веса должна быть больше нижней');
   if (!Number.isFinite(value) || value < 0) fail(back, 'Укажите размер комиссии');
   if (feeType === 'percent' && value > 100) fail(back, 'Процент не может быть больше 100');
 
@@ -459,8 +453,8 @@ export async function saveRule(fd: FormData) {
   const row = {
     name,
     category: str(fd, 'category') || null,
-    min_kg: min,
-    max_kg: max,
+    min_kg: 0, // вес в правилах комиссии не используется
+    max_kg: null,
     fee_type: feeType,
     value: round2(value),
     active: fd.get('active') === 'on',

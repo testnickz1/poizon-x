@@ -24,6 +24,7 @@ export type Estimate = {
   goods: number;
   commission: number;
   commissionRule: string | null; // название сработавшего правила; null — стандартная комиссия
+  commissionPerKg: boolean; // комиссия считается за килограмм: нужен вес
   insurance: number;
   delivery: number;
   total: number;
@@ -39,7 +40,8 @@ export function deliveryCost(t: Pick<Tariff, 'per_kg' | 'min_cost'> | undefined 
 export function estimate(i: EstimateInput, c: EstimateConfig): Estimate {
   const goods = round2(i.priceCny * i.qty * c.rate);
   const insurance = round2((goods * c.insurancePct) / 100);
-  const rule = i.weightKg > 0 ? matchRules(c.rules, i.category, i.weightKg)[0] ?? null : null;
+  // Комиссия зависит только от вида товара; вес нужен для доставки
+  const rule = matchRules(c.rules, i.category)[0] ?? null;
   const commission = rule ? ruleFee(rule, i.weightKg, goods) : round2(c.fallbackFee);
   const tariff = c.tariffs.find((t) => t.id === i.tariffId) ?? null;
   const delivery = deliveryCost(tariff, i.weightKg);
@@ -47,6 +49,7 @@ export function estimate(i: EstimateInput, c: EstimateConfig): Estimate {
     goods,
     commission,
     commissionRule: rule ? rule.name : null,
+    commissionPerKg: rule ? rule.fee_type === 'per_kg' : false,
     insurance,
     delivery,
     total: round2(goods + commission + insurance + delivery),
