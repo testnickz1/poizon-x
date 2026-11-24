@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { requireStaff } from '@/lib/auth';
+import { db } from '@/lib/db';
 import { BRAND } from '@/lib/config';
 import { ROLE_LABEL } from '@/lib/format';
 import AdminNav from './AdminNav';
@@ -8,12 +9,23 @@ export const dynamic = 'force-dynamic';
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const u = await requireStaff();
+  // Что ждёт действия менеджера (подсветка в меню): расчёт и выкуп, приёмка, расчёт и упаковка, проверка пополнений.
+  const count = async (table: string, statuses: string[]) => {
+    const { count: c } = await db().from(table).select('id', { count: 'exact', head: true }).in('status', statuses);
+    return c ?? 0;
+  };
+  const [ordersTodo, parcelsTodo, shipmentsTodo, topupsTodo] = await Promise.all([
+    count('orders', ['new', 'paid']),
+    count('parcels', ['incoming']),
+    count('shipments', ['requested', 'paid']),
+    count('topups', ['pending']),
+  ]);
   const items = [
     { href: '/admin', label: 'Сводка' },
-    { href: '/admin/orders', label: 'Заказы' },
-    { href: '/admin/parcels', label: 'Склад' },
-    { href: '/admin/shipments', label: 'Отправления' },
-    { href: '/admin/topups', label: 'Пополнения' },
+    { href: '/admin/orders', label: 'Заказы', badge: ordersTodo },
+    { href: '/admin/parcels', label: 'Склад', badge: parcelsTodo },
+    { href: '/admin/shipments', label: 'Отправления', badge: shipmentsTodo },
+    { href: '/admin/topups', label: 'Пополнения', badge: topupsTodo },
     { href: '/admin/users', label: 'Клиенты' },
     ...(u.role === 'admin' ? [{ href: '/admin/settings', label: 'Настройки' }] : []),
   ];

@@ -13,7 +13,10 @@ type Row = {
 };
 
 export default async function AdminParcels({ searchParams }: { searchParams: { tab?: string; error?: string; ok?: string } }) {
-  const tab = searchParams.tab && PARCEL_STATUS[searchParams.tab] ? searchParams.tab : 'incoming';
+  // На складе показываем только то, что физически ждёт обработки: едет на склад и лежит на складе.
+  // «В отправлении» и «Отправлен» смотрятся в карточке отправления.
+  const TABS = ['incoming', 'in_stock'];
+  const tab = searchParams.tab && TABS.includes(searchParams.tab) ? searchParams.tab : 'incoming';
   const { data } = await db()
     .from('parcels')
     .select('*,users!inner(id,client_no,name)')
@@ -25,7 +28,7 @@ export default async function AdminParcels({ searchParams }: { searchParams: { t
   return (
     <div className="stack">
       <Flash error={searchParams.error} success={searchParams.ok} />
-      <Tabs items={Object.entries(PARCEL_STATUS).map(([k, v]) => ({ href: `/admin/parcels?tab=${k}`, label: v.label, active: k === tab }))} />
+      <Tabs items={TABS.map((k) => ({ href: `/admin/parcels?tab=${k}`, label: PARCEL_STATUS[k].label, active: k === tab }))} />
 
       <div className="list">
         {rows.length === 0 && <div className="card muted">Посылок в этом статусе нет</div>}

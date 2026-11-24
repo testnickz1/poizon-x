@@ -98,7 +98,7 @@ input[type=file] { color: var(--muted); font-size: 13px; }
 
 /* Табы */
 .tabs { display: flex; gap: 6px; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 10px; overflow-x: auto; }
-.tabs a { flex: 1; text-align: center; padding: 9px 12px; border-radius: 9px; font-weight: 700; font-size: 14px; color: var(--muted); white-space: nowrap; }
+.tabs a { flex: 1 0 auto; text-align: center; padding: 9px 12px; border-radius: 9px; font-weight: 700; font-size: 14px; color: var(--muted); white-space: nowrap; }
 .tabs a.active { background: var(--accent); color: var(--accent-ink); }
 
 /* Пустые состояния */
@@ -265,3 +265,6 @@ tbody tr:hover { background: var(--bg-elev); }
 /* Примерная стоимость на форме заказа */
 .estimate { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
 .estimate-sum { font-family: var(--font-head); font-size: 18px; color: var(--accent); }
+/* Счётчик в меню админки: сколько записей ждёт действия менеджера */
+.nav-badge { display: inline-block; min-width: 20px; margin-left: 8px; padding: 1px 6px; border-radius: 999px; background: var(--bad); color: #fff; font-size: 12px; font-weight: 800; text-align: center; line-height: 1.5; }
+.admin-nav a.active .nav-badge { background: var(--accent-ink); color: var(--accent); }
