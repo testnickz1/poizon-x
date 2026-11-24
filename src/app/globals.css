@@ -189,3 +189,6 @@ tbody tr:hover { background: var(--bg-elev); }
 .brand { font-family: var(--font-head); font-weight: 700; font-size: 15px; letter-spacing: 0.5px; }
 .logo-sm { width: 32px; height: 32px; border-radius: 9px; object-fit: cover; display: block; }
 .logo-lg { width: 112px; height: 112px; border-radius: 28px; object-fit: cover; display: block; margin: 0 auto; box-shadow: 0 0 40px rgba(33, 212, 208, 0.25); }
+/* Скелет загрузки */
+.skeleton { background: linear-gradient(90deg, var(--bg-elev) 25%, var(--bg-elev-2) 50%, var(--bg-elev) 75%); background-size: 200% 100%; animation: shimmer 1.2s infinite linear; border-color: transparent; }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }

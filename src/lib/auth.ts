@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { cache } from 'react';
 import { redirect } from 'next/navigation';
 import { db, User } from './db';
 import { sessionUserId } from './session';
@@ -6,12 +7,13 @@ import { sessionUserId } from './session';
 export const hashPassword = (p: string) => bcrypt.hash(p, 10);
 export const checkPassword = (p: string, hash: string) => bcrypt.compare(p, hash);
 
-export async function getUser(): Promise<User | null> {
+// cache(): в пределах одного запроса пользователь читается из БД один раз (layout + страница + действия)
+export const getUser = cache(async (): Promise<User | null> => {
   const id = await sessionUserId();
   if (!id) return null;
   const { data } = await db().from('users').select('*').eq('id', id).maybeSingle();
   return (data as User) ?? null;
-}
+});
 
 export async function requireUser(): Promise<User> {
   const u = await getUser();

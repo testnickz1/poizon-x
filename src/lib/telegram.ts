@@ -39,6 +39,7 @@ export async function tgApi(method: string, body: Record<string, unknown>) {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(4000),
   });
   return res.json();
 }
