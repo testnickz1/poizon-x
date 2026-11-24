@@ -11,7 +11,12 @@ import { Badge, Flash, KV, Photos, Title } from '@/components/ui';
 export default async function AdminOrder({ params, searchParams }: { params: { id: string }; searchParams: { error?: string; ok?: string } }) {
   const { data: o } = await db().from('orders').select('*').eq('id', params.id).maybeSingle();
   if (!o) notFound();
-  const [{ data: user }, s] = await Promise.all([db().from('users').select('*').eq('id', o.user_id).single(), getSettings()]);
+  const [{ data: user }, s, { data: parcel }] = await Promise.all([
+    db().from('users').select('*').eq('id', o.user_id).single(),
+    getSettings(),
+    db().from('parcels').select('track').eq('order_id', o.id).maybeSingle(),
+  ]);
+  const parcelTrack: string | null = parcel?.track ?? null;
   const u = user as User;
   const st = ORDER_STATUS[o.status];
   const canCalc = o.status === 'new' || o.status === 'priced';
@@ -72,7 +77,7 @@ export default async function AdminOrder({ params, searchParams }: { params: { i
                 {Object.entries(ORDER_STATUS).filter(([k]) => k !== 'new' && k !== 'priced').map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
               </select>
             </label>
-            <label className="field"><span>Трек (для «Едет на склад»)</span><input type="text" name="track" /></label>
+            <label className="field"><span>Трек (пусто — создастся сам)</span><input type="text" name="track" defaultValue={parcelTrack ?? ''} placeholder="Сгенерируется автоматически" /></label>
             <label className="field"><span>Вес, кг (для «На складе»)</span><input type="number" step="0.001" min="0" name="weight" /></label>
           </div>
           <label className="field"><span>Фото</span><input type="file" name="photos" accept="image/*" multiple /></label>

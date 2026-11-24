@@ -109,7 +109,7 @@ export default async function AdminShipment({ params, searchParams }: { params: 
                 {Object.entries(SHIPMENT_STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
               </select>
             </label>
-            <label className="field"><span>Трек</span><input type="text" name="track" defaultValue={s.track ?? ''} /></label>
+            <label className="field"><span>Трек (пусто — создастся сам)</span><input type="text" name="track" defaultValue={s.track ?? ''} placeholder="Сгенерируется автоматически" /></label>
           </div>
           <Submit>Сохранить статус и уведомить</Submit>
           <p className="xs muted">«Получено» начислит кешбэк, вес и реферальный бонус (один раз). «Отменено» вернёт деньги, если отправление оплачено, и вернёт посылки на склад.</p>

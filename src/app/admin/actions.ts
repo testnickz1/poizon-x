@@ -10,7 +10,8 @@ import { uploadPhotos } from '@/lib/upload';
 import { getSettings } from '@/lib/settings';
 import { tierOf } from '@/lib/loyalty';
 import { ORDER_STATUS, SHIPMENT_STATUS, kg, money } from '@/lib/format';
-import { parseClientCode, clientCode } from '@/lib/config';
+import { parseClientCode, clientCode, PREFIX } from '@/lib/config';
+import { generateTrack } from '@/lib/track';
 
 const now = () => new Date().toISOString();
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -110,11 +111,19 @@ export async function setOrderStatus(fd: FormData) {
   if (!upd) fail(back, 'Статус уже изменился, обновите страницу');
 
   let text = `Заказ #${o.no}: ${ORDER_STATUS[status].label}`;
+  let trackUsed = '';
+
+  if (status === 'to_warehouse' || status === 'at_warehouse') {
+    // Трек: введённый вручную → уже сохранённый у посылки → сгенерированный. Заданный ранее трек не затираем.
+    const { data: existing } = await db().from('parcels').select('track').eq('order_id', id).maybeSingle();
+    trackUsed = track || existing?.track || generateTrack(`${PREFIX}${o.no}`);
+    text += `\nТрек: ${trackUsed}`;
+  }
 
   if (status === 'to_warehouse') {
-    await ensureParcel(o, { status: 'incoming', track: track || null });
+    await ensureParcel(o, { status: 'incoming', track: trackUsed });
   } else if (status === 'at_warehouse') {
-    await ensureParcel(o, { status: 'in_stock', weight_kg: weight, photo_urls: [...(o.photo_urls ?? []), ...photos], arrived_at: now(), track: track || null });
+    await ensureParcel(o, { status: 'in_stock', weight_kg: weight, photo_urls: [...(o.photo_urls ?? []), ...photos], arrived_at: now(), track: trackUsed });
   } else if (status === 'cancelled') {
     await db().from('parcels').delete().eq('order_id', id).eq('status', 'incoming');
     if (['paid', 'purchased', 'to_warehouse'].includes(o.status) && Number(o.total_rub) > 0) {
@@ -127,7 +136,7 @@ export async function setOrderStatus(fd: FormData) {
   revalidatePath('/admin/orders');
   revalidatePath('/admin/parcels');
   revalidatePath(back);
-  done(back, 'Статус обновлён');
+  done(back, trackUsed ? `Статус обновлён · трек ${trackUsed}` : 'Статус обновлён');
 }
 
 /* ======================= Склад ======================= */
@@ -180,7 +189,7 @@ export async function receiveManual(fd: FormData) {
     user_id: user.id,
     source: 'manual',
     title: str(fd, 'title') || 'Посылка без заявки',
-    track: str(fd, 'track') || null,
+    track: str(fd, 'track') || generateTrack(`${PREFIX}P`),
     status: 'in_stock',
     weight_kg: weight,
     photo_urls: photos,
@@ -304,7 +313,9 @@ export async function setShipmentStatus(fd: FormData) {
   }
   if (status === 'paid' && s.status !== 'paid') fail(back, 'Оплата проходит с баланса клиента');
 
-  const track = str(fd, 'track') || s.track;
+  let track: string | null = str(fd, 'track') || s.track;
+  // Трек нужен, как только посылка уехала: не введён вручную и не задан раньше — создаём сами
+  if (!track && ['sent', 'in_transit', 'arrived', 'delivered'].includes(status)) track = generateTrack(`${PREFIX}${s.no}`);
   const { data: upd } = await db()
     .from('shipments')
     .update({ status, track: track || null, updated_at: now() })
@@ -331,6 +342,7 @@ export async function setShipmentStatus(fd: FormData) {
   if (s.status !== status) await notify(s.user_id, text, `/shipments/${id}`);
   revalidatePath('/admin/shipments');
   revalidatePath(back);
+  if (track && track !== s.track) done(back, `Статус обновлён · трек ${track}`);
   done(back, 'Статус обновлён');
 }
 

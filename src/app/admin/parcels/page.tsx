@@ -61,7 +61,7 @@ export default async function AdminParcels({ searchParams }: { searchParams: { t
         <h3>Принять посылку без заявки</h3>
         <div className="inline-form">
           <label className="field"><span>Личный номер (PX-100001 или 100001)</span><input type="text" name="code" required /></label>
-          <label className="field"><span>Трек</span><input type="text" name="track" /></label>
+          <label className="field"><span>Трек (пусто — создастся сам)</span><input type="text" name="track" placeholder="Сгенерируется автоматически" /></label>
           <label className="field"><span>Что внутри</span><input type="text" name="title" /></label>
           <label className="field"><span>Вес, кг</span><input type="number" step="0.001" min="0" name="weight" required /></label>
         </div>
