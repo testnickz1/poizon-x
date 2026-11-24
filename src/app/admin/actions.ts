@@ -86,14 +86,12 @@ export async function setOrderStatus(fd: FormData) {
   const id = str(fd, 'id');
   const status = str(fd, 'status');
   const back = `/admin/orders/${id}`;
+  if (!status) fail(back, 'Выберите новый статус');
   if (!ORDER_STATUS[status] || status === 'new' || status === 'priced') fail(back, 'Недопустимый статус. Расчёт делается формой выше.');
 
   const { data: o } = await db().from('orders').select('*').eq('id', id).maybeSingle();
   if (!o) fail(back, 'Заказ не найден');
   if (o.status === 'cancelled') fail(back, 'Заказ отменён — статус менять нельзя');
-  if (o.status === 'new' || o.status === 'priced') {
-    if (status !== 'cancelled') fail(back, 'Сначала рассчитайте заказ и дождитесь оплаты клиентом');
-  }
   if (status === 'cancelled' && o.status === 'at_warehouse') fail(back, 'Товар уже на складе — отменить заказ нельзя');
 
   const track = str(fd, 'track');
@@ -126,8 +124,12 @@ export async function setOrderStatus(fd: FormData) {
     await ensureParcel(o, { status: 'in_stock', weight_kg: weight, photo_urls: [...(o.photo_urls ?? []), ...photos], arrived_at: now(), track: trackUsed });
   } else if (status === 'cancelled') {
     await db().from('parcels').delete().eq('order_id', id).eq('status', 'incoming');
-    if (['paid', 'purchased', 'to_warehouse'].includes(o.status) && Number(o.total_rub) > 0) {
-      await applyTx(o.user_id, Number(o.total_rub), 'refund', `Возврат по заказу #${o.no}`, o.id, staff.id);
+    // Возвращаем ровно то, что реально было списано с баланса по этому заказу (за вычетом уже возвращённого).
+    // Так статус, выставленный вручную без оплаты, не создаст «возврат» денег, которых клиент не платил.
+    const { data: txs } = await db().from('transactions').select('amount').eq('ref_id', o.id).in('kind', ['order', 'refund']);
+    const charged = -(txs ?? []).reduce((a, t) => a + Number(t.amount), 0);
+    if (charged > 0) {
+      await applyTx(o.user_id, round2(charged), 'refund', `Возврат по заказу #${o.no}`, o.id, staff.id);
       text += '. Сумма возвращена на баланс';
     }
   }

@@ -66,14 +66,20 @@ export default async function AdminOrder({ params, searchParams }: { params: { i
         </form>
       )}
 
-      {!locked && !canCalc && (
+      {!locked && (
         <form action={setOrderStatus} className="card stack">
-          <h3>Статус</h3>
+          <h3>Статус, трек и вес</h3>
+          {canCalc && (
+            <p className="small muted">
+              Заказ ещё не оплачен клиентом с баланса. Смена статуса не спишет деньги: используйте её, если оплата прошла вне приложения.
+            </p>
+          )}
           <input type="hidden" name="id" value={o.id} />
           <div className="inline-form">
             <label className="field">
               <span>Новый статус</span>
-              <select name="status" defaultValue={o.status}>
+              <select name="status" defaultValue={canCalc ? '' : o.status}>
+                {canCalc && <option value="">Выберите новый статус…</option>}
                 {Object.entries(ORDER_STATUS).filter(([k]) => k !== 'new' && k !== 'priced').map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
               </select>
             </label>
