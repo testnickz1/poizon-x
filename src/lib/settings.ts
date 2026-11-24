@@ -4,6 +4,7 @@ export type Settings = {
   cny_rate: number;
   service_fee: number;
   referral_bonus: number;
+  insurance_percent: number;
   delivery_methods: string;
   warehouse_address: string;
   topup_instructions: string;
@@ -13,6 +14,7 @@ export const DEFAULT_SETTINGS: Settings = {
   cny_rate: 13.5,
   service_fee: 800,
   referral_bonus: 300,
+  insurance_percent: 0,
   delivery_methods: 'Авиа — 7–12 дней, Авто — 15–25 дней',
   warehouse_address: 'Адрес склада пока не задан. Напишите менеджеру.\n\nУкажите {CODE} в имени получателя.',
   topup_instructions: 'Подайте заявку на пополнение — менеджер пришлёт реквизиты.',
@@ -26,6 +28,7 @@ export async function getSettings(): Promise<Settings> {
   s.cny_rate = Number(s.cny_rate) || DEFAULT_SETTINGS.cny_rate;
   s.service_fee = Number(s.service_fee) || 0;
   s.referral_bonus = Number(s.referral_bonus) || 0;
+  s.insurance_percent = Number(s.insurance_percent) || 0;
   return s;
 }
 

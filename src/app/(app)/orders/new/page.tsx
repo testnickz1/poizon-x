@@ -39,14 +39,14 @@ export default async function NewOrderPage({ searchParams }: { searchParams: { e
           </label>
         </div>
         <p className="xs muted" style={{ marginTop: -2 }}>Цена в юанях со страницы товара. Менеджер проверит её и пришлёт точный расчёт в рублях.</p>
-        <OrderEstimate rate={s.cny_rate} fee={s.service_fee} />
+        <OrderEstimate rate={s.cny_rate} />
         <label className="field">
           <span>Комментарий менеджеру</span>
           <textarea name="comment" placeholder="Пожелания по заказу" />
         </label>
         <Submit>Отправить на расчёт</Submit>
         <p className="small muted">
-          Скопируйте ссылку в приложении магазина («Поделиться» → «Скопировать ссылку»). Менеджер рассчитает цену по курсу {s.cny_rate} с комиссией. Оплата — после расчёта, с баланса.
+          Скопируйте ссылку в приложении магазина («Поделиться» → «Скопировать ссылку»). Менеджер рассчитает цену по курсу {s.cny_rate}. Комиссия, страховка и доставка добавляются позже, когда товар придёт на склад. Оплата — после расчёта, с баланса.
         </p>
       </form>
     </>

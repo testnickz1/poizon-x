@@ -7,7 +7,7 @@ const fmt = (n: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigit
 const fmtCny = (n: number) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 }).format(n);
 
 /** Примерная стоимость в рублях: цена × количество × курс + комиссия. Пересчитывается при вводе в форме. */
-export default function OrderEstimate({ rate, fee }: { rate: number; fee: number }) {
+export default function OrderEstimate({ rate }: { rate: number }) {
   const [price, setPrice] = useState(0);
   const [qty, setQty] = useState(1);
 
@@ -25,22 +25,21 @@ export default function OrderEstimate({ rate, fee }: { rate: number; fee: number
     return () => form.removeEventListener('input', read);
   }, []);
 
-  const goods = price * qty * rate;
-  const total = goods + fee;
+  const total = price * qty * rate;
 
   return (
     <div className="card estimate" aria-live="polite">
       <div className="row between">
         <span className="small muted row" style={{ gap: 6 }}>
-          <Calculator size={15} /> Примерная стоимость
+          <Calculator size={15} /> Примерная стоимость товара
         </span>
         <b className="estimate-sum">{price > 0 ? `≈ ${fmt(total)} ₽` : '—'}</b>
       </div>
       <p className="xs muted" style={{ marginTop: 4 }}>
         {price > 0
-          ? `¥${fmtCny(price)} × ${qty} шт. × курс ${rate} = ${fmt(goods)} ₽ + комиссия ${fmt(fee)} ₽`
+          ? `¥${fmtCny(price)} × ${qty} шт. × курс ${rate}`
           : 'Введите стоимость товара, чтобы увидеть расчёт.'}{' '}
-        Точную сумму подтвердит менеджер после проверки.
+        Комиссия, страховка и доставка добавляются позже, когда товар придёт на склад. Точную сумму подтвердит менеджер.
       </p>
     </div>
   );

@@ -31,24 +31,23 @@ export async function calcOrder(fd: FormData) {
   const back = `/admin/orders/${id}`;
   const price = num(fd, 'price_cny');
   const rate = num(fd, 'rate');
-  const fee = num(fd, 'service_fee');
   const title = str(fd, 'title');
   if (!(price > 0)) fail(back, 'Укажите цену за штуку в ¥');
   if (!(rate > 0)) fail(back, 'Укажите курс');
-  if (!(fee >= 0)) fail(back, 'Укажите комиссию');
 
   const { data: o } = await db().from('orders').select('id,no,user_id,qty,status').eq('id', id).maybeSingle();
   if (!o) fail(back, 'Заказ не найден');
   if (o.status !== 'new' && o.status !== 'priced') fail(back, 'Заказ уже оплачен — пересчитать нельзя');
 
-  const total = round2(price * o.qty * rate + fee);
+  // Только стоимость товара. Комиссия, страховка и доставка добавляются позже — при расчёте отправления.
+  const total = round2(price * o.qty * rate);
   const { data: upd } = await db()
     .from('orders')
     .update({
       title: title || null,
       price_cny: price,
       rate,
-      service_fee: fee,
+      service_fee: 0,
       total_rub: total,
       manager_note: str(fd, 'manager_note') || null,
       status: 'priced',
@@ -194,27 +193,50 @@ export async function receiveManual(fd: FormData) {
 
 /* ======================= Отправления ======================= */
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const numOrZero = (fd: FormData, key: string) => (str(fd, key) === '' ? 0 : num(fd, key));
+
 export async function calcShipment(fd: FormData) {
   await requireStaff();
   const id = str(fd, 'id');
   const back = `/admin/shipments/${id}`;
   const weight = num(fd, 'weight');
-  const cost = num(fd, 'cost');
+  const delivery = numOrZero(fd, 'delivery');
+  const insurance = numOrZero(fd, 'insurance');
+  const commission = numOrZero(fd, 'commission');
   if (!(weight > 0)) fail(back, 'Укажите вес');
-  if (!(cost > 0)) fail(back, 'Укажите стоимость');
+  if (![delivery, insurance, commission].every((v) => Number.isFinite(v) && v >= 0)) fail(back, 'Суммы не могут быть отрицательными');
+  const cost = round2(delivery + insurance + commission);
+  if (!(cost > 0)) fail(back, 'Укажите хотя бы одну составляющую стоимости');
+  const ruleId = str(fd, 'rule_id');
 
   const { data: s } = await db()
     .from('shipments')
-    .update({ weight_kg: weight, cost_rub: round2(cost), status: 'priced', updated_at: now() })
+    .update({
+      weight_kg: weight,
+      delivery_rub: round2(delivery),
+      insurance_rub: round2(insurance),
+      commission_rub: round2(commission),
+      category: str(fd, 'category') || null,
+      commission_rule_id: UUID_RE.test(ruleId) ? ruleId : null,
+      cost_rub: cost,
+      status: 'priced',
+      updated_at: now(),
+    })
     .eq('id', id)
     .in('status', ['requested', 'priced'])
     .select('id,no,user_id')
     .maybeSingle();
   if (!s) fail(back, 'Отправление уже оплачено или отменено — пересчитать нельзя');
 
-  await notify(s.user_id, `Отправление #${s.no} рассчитано: ${kg(weight)}, ${money(cost)}. Оплатите в приложении`, `/shipments/${id}`);
+  await notify(
+    s.user_id,
+    `Отправление #${s.no} рассчитано: ${kg(weight)}\nДоставка ${money(delivery)} · страховка ${money(insurance)} · комиссия ${money(commission)}\nИтого ${money(cost)}. Оплатите в приложении`,
+    `/shipments/${id}`,
+  );
   revalidatePath('/admin/shipments');
-  done(back, 'Расчёт сохранён, клиент уведомлён');
+  revalidatePath(back);
+  done(back, `Расчёт сохранён: ${money(cost)}. Клиент уведомлён`);
 }
 
 async function awardDelivery(shipment: { id: string; no: number; user_id: string; cost_rub: number | null; weight_kg: number | null }, staffId: string) {
@@ -382,7 +404,7 @@ export async function setRole(fd: FormData) {
 export async function saveSettings(fd: FormData) {
   await requireAdmin();
   const back = '/admin/settings';
-  const numbers = ['cny_rate', 'service_fee', 'referral_bonus'];
+  const numbers = ['cny_rate', 'service_fee', 'referral_bonus', 'insurance_percent'];
   const texts = ['delivery_methods', 'warehouse_address', 'topup_instructions'];
   const rows: { key: string; value: unknown }[] = [];
   for (const k of numbers) {
@@ -395,4 +417,53 @@ export async function saveSettings(fd: FormData) {
   if (error) fail(back, 'Не удалось сохранить настройки');
   revalidatePath('/', 'layout');
   done(back, 'Настройки сохранены');
+}
+
+/* ======================= Виды комиссии ======================= */
+
+const FEE_TYPE_KEYS = ['fixed', 'percent', 'per_kg'];
+
+export async function saveRule(fd: FormData) {
+  await requireAdmin();
+  const back = '/admin/settings';
+  const id = str(fd, 'id');
+  const name = str(fd, 'name');
+  const minRaw = str(fd, 'min_kg');
+  const maxRaw = str(fd, 'max_kg');
+  const min = minRaw === '' ? 0 : num(fd, 'min_kg');
+  const max = maxRaw === '' ? null : num(fd, 'max_kg');
+  const value = num(fd, 'value');
+  const feeType = str(fd, 'fee_type');
+  if (!name) fail(back, 'Укажите название правила');
+  if (!FEE_TYPE_KEYS.includes(feeType)) fail(back, 'Выберите тип комиссии');
+  if (!Number.isFinite(min) || min < 0) fail(back, 'Нижняя граница веса — не меньше 0');
+  if (max !== null && (!Number.isFinite(max) || max <= min)) fail(back, 'Верхняя граница веса должна быть больше нижней');
+  if (!Number.isFinite(value) || value < 0) fail(back, 'Укажите размер комиссии');
+  if (feeType === 'percent' && value > 100) fail(back, 'Процент не может быть больше 100');
+
+  const sortRaw = Math.floor(num(fd, 'sort'));
+  const row = {
+    name,
+    category: str(fd, 'category') || null,
+    min_kg: min,
+    max_kg: max,
+    fee_type: feeType,
+    value: round2(value),
+    active: fd.get('active') === 'on',
+    sort: Number.isFinite(sortRaw) ? sortRaw : 0,
+  };
+  const { error } = id
+    ? await db().from('commission_rules').update(row).eq('id', id)
+    : await db().from('commission_rules').insert(row);
+  if (error) fail(back, 'Не удалось сохранить правило');
+  revalidatePath(back);
+  done(back, id ? 'Правило сохранено' : 'Правило добавлено');
+}
+
+export async function deleteRule(fd: FormData) {
+  await requireAdmin();
+  const id = str(fd, 'id');
+  if (id) await db().from('commission_rules').delete().eq('id', id);
+  revalidatePath('/admin/settings');
+  done('/admin/settings', 'Правило удалено');
 }

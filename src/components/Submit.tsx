@@ -9,17 +9,20 @@ export default function Submit({
   className = 'btn primary block',
   pendingText = 'Подождите…',
   confirm,
+  formAction,
 }: {
   children: ReactNode;
   className?: string;
   pendingText?: string;
   confirm?: string;
+  formAction?: (fd: FormData) => void | Promise<void>;
 }) {
   const { pending } = useFormStatus();
   return (
     <button
       type="submit"
       className={className}
+      formAction={formAction}
       disabled={pending}
       onClick={(e) => {
         if (confirm && !window.confirm(confirm)) e.preventDefault();

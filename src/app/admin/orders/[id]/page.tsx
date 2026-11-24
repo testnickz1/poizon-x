@@ -42,7 +42,7 @@ export default async function AdminOrder({ params, searchParams }: { params: { i
           <KV k="Баланс клиента">{money(u.balance)}</KV>
           {o.price_cny != null && <KV k="Цена за шт.">{cny(o.price_cny)}</KV>}
           {o.rate != null && <KV k="Курс">{o.rate}</KV>}
-          {o.service_fee != null && <KV k="Комиссия">{money(o.service_fee)}</KV>}
+          {Number(o.service_fee) > 0 && <KV k="Комиссия (старый расчёт)">{money(o.service_fee)}</KV>}
         </div>
       </div>
 
@@ -54,11 +54,10 @@ export default async function AdminOrder({ params, searchParams }: { params: { i
           <div className="inline-form">
             <label className="field"><span>Цена за шт., ¥</span><input type="number" step="0.01" min="0" name="price_cny" defaultValue={o.price_cny ?? o.client_price_cny ?? ''} required /></label>
             <label className="field"><span>Курс</span><input type="number" step="0.0001" min="0" name="rate" defaultValue={o.rate ?? s.cny_rate} required /></label>
-            <label className="field"><span>Комиссия, ₽</span><input type="number" step="1" min="0" name="service_fee" defaultValue={o.service_fee ?? s.service_fee} required /></label>
           </div>
           <label className="field"><span>Комментарий клиенту</span><textarea name="manager_note" defaultValue={o.manager_note ?? ''} /></label>
           <Submit>Рассчитать и уведомить ({o.qty} шт.)</Submit>
-          <p className="xs muted">Итого = цена × кол-во × курс + комиссия</p>
+          <p className="xs muted">Итого = цена × кол-во × курс. Комиссия, страховка и доставка добавляются позже, при расчёте отправления.</p>
         </form>
       )}
 

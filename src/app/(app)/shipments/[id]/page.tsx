@@ -25,7 +25,10 @@ export default async function ShipmentPage({ params, searchParams }: { params: {
         <KV k="Способ">{s.method || '—'}</KV>
         <KV k="Создано">{dateRu(s.created_at)}</KV>
         <KV k="Вес">{s.weight_kg != null ? kg(s.weight_kg) : 'после взвешивания'}</KV>
-        <KV k="Стоимость">{s.cost_rub != null ? money(s.cost_rub) : 'рассчитывается'}</KV>
+        {s.delivery_rub != null && Number(s.delivery_rub) > 0 && <KV k="Доставка">{money(s.delivery_rub)}</KV>}
+        {s.insurance_rub != null && Number(s.insurance_rub) > 0 && <KV k="Страховка">{money(s.insurance_rub)}</KV>}
+        {s.commission_rub != null && Number(s.commission_rub) > 0 && <KV k="Комиссия">{money(s.commission_rub)}</KV>}
+        <KV k="Итого">{s.cost_rub != null ? <b>{money(s.cost_rub)}</b> : 'рассчитывается'}</KV>
         {s.track && (
           <div className="kv">
             <span>Трек</span>

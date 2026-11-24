@@ -44,7 +44,7 @@ export default async function OrderPage({ params, searchParams }: { params: { id
             <KV k="Цена за шт.">{cny(o.price_cny)}</KV>
             <KV k="Количество">× {o.qty}</KV>
             <KV k="Курс">{o.rate} ₽</KV>
-            <KV k="Комиссия">{money(o.service_fee)}</KV>
+            {Number(o.service_fee) > 0 && <KV k="Комиссия">{money(o.service_fee)}</KV>}
             <KV k="Итого"><b style={{ fontSize: 18 }}>{money(o.total_rub)}</b></KV>
           </div>
         </div>

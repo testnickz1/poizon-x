@@ -185,6 +185,32 @@ grant usage on schema public to service_role;
 grant all on all tables in schema public to service_role;
 grant all on all sequences in schema public to service_role;
 grant execute on function apply_tx(uuid, numeric, text, text, uuid, uuid) to service_role;
+-- Виды комиссии: правила по виду товара и весу (комиссия добавляется при расчёте отправления)
+create table if not exists commission_rules (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  category text,
+  min_kg numeric not null default 0 check (min_kg >= 0),
+  max_kg numeric check (max_kg is null or max_kg > min_kg),
+  fee_type text not null default 'fixed' check (fee_type in ('fixed','percent','per_kg')),
+  value numeric(12,2) not null check (value >= 0),
+  active boolean not null default true,
+  sort int not null default 0,
+  created_at timestamptz not null default now()
+);
+alter table commission_rules enable row level security;
+grant all on commission_rules to service_role;
+
+-- Разбивка стоимости отправления: доставка + страховка + комиссия
+alter table shipments
+  add column if not exists delivery_rub numeric(12,2),
+  add column if not exists insurance_rub numeric(12,2),
+  add column if not exists commission_rub numeric(12,2),
+  add column if not exists category text,
+  add column if not exists commission_rule_id uuid references commission_rules(id) on delete set null;
+
+insert into settings (key, value) values ('insurance_percent', '0'::jsonb) on conflict (key) do nothing;
+
 -- Хранилище фото
 insert into storage.buckets (id, name, public)
 values ('photos', 'photos', true)

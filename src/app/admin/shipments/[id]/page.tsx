@@ -5,16 +5,41 @@ import { SHIPMENT_STATUS, dateRu, kg, money } from '@/lib/format';
 import { clientCode } from '@/lib/config';
 import { calcShipment, setShipmentStatus } from '../../actions';
 import Submit from '@/components/Submit';
+import ShipmentCalc from '@/components/ShipmentCalc';
+import { getSettings } from '@/lib/settings';
+import type { Rule } from '@/lib/commission';
 import { Badge, Flash, KV, Photos, Title } from '@/components/ui';
 
 export default async function AdminShipment({ params, searchParams }: { params: { id: string }; searchParams: { error?: string; ok?: string } }) {
   const { data: s } = await db().from('shipments').select('*').eq('id', params.id).maybeSingle();
   if (!s) notFound();
-  const [{ data: user }, { data: parcels }] = await Promise.all([
+  const [{ data: user }, { data: parcels }, { data: rulesData }, settings] = await Promise.all([
     db().from('users').select('*').eq('id', s.user_id).single(),
-    db().from('parcels').select('id,no,title,weight_kg,photo_urls').eq('shipment_id', s.id),
+    db().from('parcels').select('id,no,title,weight_kg,photo_urls,order_id').eq('shipment_id', s.id),
+    db().from('commission_rules').select('*').eq('active', true).order('sort').order('min_kg'),
+    getSettings(),
   ]);
   const u = user as User;
+  const rules: Rule[] = (rulesData ?? []).map((r) => ({
+    id: r.id,
+    name: r.name,
+    category: r.category,
+    min_kg: Number(r.min_kg),
+    max_kg: r.max_kg == null ? null : Number(r.max_kg),
+    fee_type: r.fee_type,
+    value: Number(r.value),
+  }));
+  // Стоимость товара в рублях по заказам, из которых собраны посылки (для процентной комиссии и страховки)
+  const orderIds = (parcels ?? []).map((p) => p.order_id).filter(Boolean);
+  const { data: orders } = orderIds.length
+    ? await db().from('orders').select('price_cny,qty,rate,total_rub').in('id', orderIds)
+    : { data: [] as { price_cny: number | null; qty: number; rate: number | null; total_rub: number | null }[] };
+  const goodsRub = Math.round(
+    (orders ?? []).reduce(
+      (a, o) => a + (o.price_cny != null && o.rate != null ? Number(o.price_cny) * o.qty * Number(o.rate) : Number(o.total_rub) || 0),
+      0,
+    ),
+  );
   const st = SHIPMENT_STATUS[s.status];
   const total = (parcels ?? []).reduce((a, p) => a + (Number(p.weight_kg) || 0), 0);
   const canCalc = s.status === 'requested' || s.status === 'priced';
@@ -55,15 +80,22 @@ export default async function AdminShipment({ params, searchParams }: { params: 
       </div>
 
       {canCalc && (
-        <form action={calcShipment} className="card stack">
-          <h3>Расчёт</h3>
-          <input type="hidden" name="id" value={s.id} />
-          <div className="inline-form">
-            <label className="field"><span>Вес после упаковки, кг</span><input type="number" step="0.001" min="0" name="weight" defaultValue={s.weight_kg ?? (total || '')} required /></label>
-            <label className="field"><span>Стоимость, ₽</span><input type="number" step="1" min="0" name="cost" defaultValue={s.cost_rub ?? ''} required /></label>
-          </div>
-          <Submit>Рассчитать и уведомить</Submit>
-        </form>
+        <ShipmentCalc
+          action={calcShipment}
+          shipmentId={s.id}
+          rules={rules}
+          goodsRub={goodsRub}
+          defaultWeight={Number(s.weight_kg ?? total) || 0}
+          insurancePct={settings.insurance_percent}
+          fallbackFee={settings.service_fee}
+          initial={{
+            delivery: s.delivery_rub != null ? Number(s.delivery_rub) : null,
+            insurance: s.insurance_rub != null ? Number(s.insurance_rub) : null,
+            commission: s.commission_rub != null ? Number(s.commission_rub) : null,
+            category: s.category ?? null,
+            ruleId: s.commission_rule_id ?? null,
+          }}
+        />
       )}
 
       {!closed && (
