@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { db, User } from '@/lib/db';
 import { clientCode } from '@/lib/config';
 import { ROLE_LABEL, dateRu, kg, money } from '@/lib/format';
-import { tierOf } from '@/lib/loyalty';
+import { tierOf, loadTiers } from '@/lib/loyalty';
 
 export default async function AdminUsers({ searchParams }: { searchParams: { q?: string } }) {
   const q = (searchParams.q ?? '').trim().replace(/[,()%]/g, ' ');
@@ -15,6 +15,7 @@ export default async function AdminUsers({ searchParams }: { searchParams: { q?:
   }
   const { data } = await query;
   const rows = (data ?? []) as User[];
+  const tiers = await loadTiers();
 
   return (
     <div className="stack">
@@ -24,7 +25,7 @@ export default async function AdminUsers({ searchParams }: { searchParams: { q?:
       </form>
       <div className="card table-wrap">
         <table>
-          <thead><tr><th>Номер</th><th>Имя</th><th>Контакты</th><th>Баланс</th><th>Кг · уровень</th><th>Роль</th><th>Дата</th></tr></thead>
+          <thead><tr><th>Номер</th><th>Имя</th><th>Контакты</th><th>Баланс</th><th>Выкуп · уровень</th><th>Роль</th><th>Дата</th></tr></thead>
           <tbody>
             {rows.map((u) => (
               <tr key={u.id}>
@@ -32,7 +33,7 @@ export default async function AdminUsers({ searchParams }: { searchParams: { q?:
                 <td>{u.name}</td>
                 <td className="small">{u.email || '—'}{u.telegram_username ? <div className="muted">@{u.telegram_username}</div> : null}</td>
                 <td>{money(u.balance)}</td>
-                <td>{kg(u.shipped_kg)} · {tierOf(u.shipped_kg).tier.name}</td>
+                <td>{money(u.spent_rub)} · {tierOf(u.spent_rub, tiers).tier.name}</td>
                 <td>{ROLE_LABEL[u.role]}</td>
                 <td>{dateRu(u.created_at)}</td>
               </tr>

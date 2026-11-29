@@ -1,13 +1,38 @@
 import Link from 'next/link';
 import { requireAdmin } from '@/lib/auth';
 import { getSettings } from '@/lib/settings';
-import { saveSettings } from '../actions';
+import { db } from '@/lib/db';
+import { saveSettings, saveTier, deleteTier } from '../actions';
 import Submit from '@/components/Submit';
 import { Flash, Title } from '@/components/ui';
+
+type TierRow = { id: string; name: string; from_rub: number; pct: number; active: boolean; sort: number };
+
+function TierForm({ t }: { t?: TierRow }) {
+  return (
+    <form action={saveTier} className="card stack">
+      {t && <input type="hidden" name="id" value={t.id} />}
+      <div className="inline-form">
+        <label className="field"><span>Название уровня</span><input type="text" name="name" defaultValue={t?.name ?? ''} required placeholder="Например: Комфорт" /></label>
+        <label className="field"><span>От суммы выкупа, ₽</span><input type="number" step="1" min="0" name="from_rub" defaultValue={t ? Number(t.from_rub) : 0} required /></label>
+        <label className="field"><span>Кешбэк, %</span><input type="number" step="0.01" min="0" max="100" name="pct" defaultValue={t ? Number(t.pct) : 0} required /></label>
+      </div>
+      <div className="row between wrap">
+        <label className="check"><input type="checkbox" name="active" defaultChecked={t ? t.active : true} /><span>Действует</span></label>
+        <label className="field" style={{ maxWidth: 110 }}><span>Порядок</span><input type="number" step="1" name="sort" defaultValue={t?.sort ?? 0} /></label>
+        <div className="row">
+          <Submit className="btn primary">{t ? 'Сохранить' : 'Добавить уровень'}</Submit>
+          {t && <Submit className="btn danger" formAction={deleteTier} confirm="Удалить уровень?" pendingText="…">Удалить</Submit>}
+        </div>
+      </div>
+    </form>
+  );
+}
 
 export default async function AdminSettings({ searchParams }: { searchParams: { error?: string; ok?: string } }) {
   await requireAdmin();
   const s = await getSettings();
+  const { data: tiers } = await db().from('loyalty_tiers').select('*').order('from_rub');
   return (
     <div className="stack">
       <Title>Настройки</Title>
@@ -21,7 +46,15 @@ export default async function AdminSettings({ searchParams }: { searchParams: { 
           <label className="field"><span>Курс юаня, ₽</span><input type="number" step="0.0001" min="0" name="cny_rate" defaultValue={s.cny_rate} required /></label>
           <label className="field"><span>Стандартная комиссия, ₽ (если нет подходящего правила)</span><input type="number" step="1" min="0" name="service_fee" defaultValue={s.service_fee} required /></label>
           <label className="field"><span>Страховка, % от стоимости товара</span><input type="number" step="0.01" min="0" max="100" name="insurance_percent" defaultValue={s.insurance_percent} required /></label>
-          <label className="field"><span>Реферальный бонус, ₽</span><input type="number" step="1" min="0" name="referral_bonus" defaultValue={s.referral_bonus} required /></label>
+        </div>
+        <h3>Реферальная программа</h3>
+        <p className="small muted">
+          Другу — приветственный бонус один раз, когда его первый заказ приехал на склад. Пригласившему — процент от стоимости товара с каждого такого заказа друга.
+        </p>
+        <div className="inline-form">
+          <label className="field"><span>Бонус другу, ₽ (один раз)</span><input type="number" step="1" min="0" name="referral_bonus" defaultValue={s.referral_bonus} required /></label>
+          <label className="field"><span>Пригласившему, % от товара</span><input type="number" step="0.01" min="0" max="100" name="referral_percent" defaultValue={s.referral_percent} required /></label>
+          <label className="field"><span>Срок процента, мес. (0 — без ограничения)</span><input type="number" step="1" min="0" name="referral_months" defaultValue={s.referral_months} required /></label>
         </div>
         <label className="field">
           <span>Адрес склада ({'{CODE}'} — личный номер клиента; часть после пустой строки — подсказка)</span>
@@ -33,6 +66,16 @@ export default async function AdminSettings({ searchParams }: { searchParams: { 
         </label>
         <Submit>Сохранить</Submit>
       </form>
+
+      <h2 id="tiers" style={{ marginTop: 10 }}>Уровни и кешбэк</h2>
+      <p className="small muted">
+        Уровень клиента зависит от суммы выкупленных товаров (в рублях): по ней растёт уровень. Кешбэк начисляется на баланс в процентах от стоимости товара, когда заказ приехал
+        на склад (стоимость отправления в кешбэк не входит). Уровень берётся на момент прихода заказа. Названия, пороги и проценты можно менять.
+      </p>
+      {(tiers ?? []).length === 0 && <div className="card small muted">Уровней нет, действуют запасные: Старт, Комфорт, Премиум, Эксперт, Легенда. Добавьте свои ниже.</div>}
+      {((tiers ?? []) as TierRow[]).map((t) => <TierForm key={t.id} t={t} />)}
+      <h3 style={{ marginTop: 4 }}>Новый уровень</h3>
+      <TierForm />
     </div>
   );
 }

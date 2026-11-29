@@ -4,7 +4,7 @@ import { db, User } from '@/lib/db';
 import { getUser } from '@/lib/auth';
 import { clientCode } from '@/lib/config';
 import { ORDER_STATUS, SHIPMENT_STATUS, ROLE_LABEL, TX_KIND, dateRu, dateTimeRu, kg, money } from '@/lib/format';
-import { tierOf } from '@/lib/loyalty';
+import { tierOf, loadTiers } from '@/lib/loyalty';
 import { adjustBalance, setRole } from '../../actions';
 import Submit from '@/components/Submit';
 import { Badge, Flash, KV, Title } from '@/components/ui';
@@ -32,7 +32,8 @@ export default async function AdminUser({ params, searchParams }: { params: { id
           <KV k="Telegram">{u.telegram_username ? `@${u.telegram_username}` : u.telegram_id ? 'привязан' : '—'}</KV>
           <KV k="Роль">{ROLE_LABEL[u.role]}</KV>
           <KV k="Баланс"><b>{money(u.balance)}</b></KV>
-          <KV k="Отправлено">{kg(u.shipped_kg)} · {tierOf(u.shipped_kg).tier.name}</KV>
+          <KV k="Выкуплено товаров">{money(u.spent_rub)} · {tierOf(u.spent_rub, await loadTiers()).tier.name}</KV>
+          <KV k="Отправлено (вес)">{kg(u.shipped_kg)}</KV>
           <KV k="Регистрация">{dateRu(u.created_at)}</KV>
           <KV k="Пригласил">
             {inviter ? <Link href={`/admin/users/${inviter.id}`} style={{ color: 'var(--accent)' }}>{clientCode(inviter.client_no)} · {inviter.name}</Link> : '—'}

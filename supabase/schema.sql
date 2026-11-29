@@ -291,6 +291,44 @@ alter table surcharge_rules enable row level security;
 alter table shipment_lines enable row level security;
 grant all on extra_services, surcharge_rules, shipment_lines to service_role;
 
+-- ===== Лояльность: уровни по сумме выкупленных товаров, кешбэк от стоимости товара =====
+
+-- Уровни настраиваются в админке (название, порог в ₽, % кешбэка)
+create table if not exists loyalty_tiers (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  from_rub numeric(14,2) not null default 0 check (from_rub >= 0),
+  pct numeric(5,2) not null default 0 check (pct >= 0 and pct <= 100),
+  active boolean not null default true,
+  sort int not null default 0,
+  created_at timestamptz not null default now()
+);
+alter table loyalty_tiers enable row level security;
+grant all on loyalty_tiers to service_role;
+
+-- Сумма выкупленных товаров клиента (₽): по ней определяется уровень
+alter table users add column if not exists spent_rub numeric(14,2) not null default 0;
+-- Кешбэк за заказ выплачивается один раз, когда товар приехал на склад
+alter table orders add column if not exists cashback_paid boolean not null default false;
+
+-- Реферальная программа: бонус другу (referral_bonus) + процент пригласившему с заказов друга (срок в месяцах, 0 — без ограничения)
+insert into settings (key, value) values
+  ('referral_percent', '2'::jsonb),
+  ('referral_months', '0'::jsonb)
+on conflict (key) do nothing;
+
+-- Стартовые уровни, только если таблица пуста
+insert into loyalty_tiers (name, from_rub, pct, sort)
+select v.name, v.from_rub, v.pct, v.sort
+from (values
+  ('Старт', 0, 0, 0),
+  ('Комфорт', 30000, 1, 10),
+  ('Премиум', 100000, 2, 20),
+  ('Эксперт', 300000, 3, 30),
+  ('Легенда', 1000000, 5, 40)
+) as v(name, from_rub, pct, sort)
+where not exists (select 1 from loyalty_tiers);
+
 -- Хранилище фото
 insert into storage.buckets (id, name, public)
 values ('photos', 'photos', true)

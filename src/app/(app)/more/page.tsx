@@ -3,14 +3,14 @@ import { MapPin, Warehouse, Wallet, Gift, Bell, Send, MessageCircle, Megaphone, 
 import { requireUser } from '@/lib/auth';
 import { clientCode, SUPPORT_LINK, CHANNEL } from '@/lib/config';
 import { money } from '@/lib/format';
-import { tierOf } from '@/lib/loyalty';
+import { tierOf, loadTiers } from '@/lib/loyalty';
 import { toggleNotify } from '../actions';
 import { Title } from '@/components/ui';
 
 export default async function MorePage() {
   const u = await requireUser();
   const code = clientCode(u.client_no);
-  const { tier } = tierOf(u.shipped_kg);
+  const { tier } = tierOf(u.spent_rub, await loadTiers());
   const staff = u.role === 'manager' || u.role === 'admin';
 
   return (

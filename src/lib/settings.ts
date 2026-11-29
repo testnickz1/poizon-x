@@ -3,7 +3,9 @@ import { db } from './db';
 export type Settings = {
   cny_rate: number;
   service_fee: number;
-  referral_bonus: number;
+  referral_bonus: number; // бонус другу за первый выкупленный заказ, ₽
+  referral_percent: number; // % пригласившему с каждого выкупленного заказа друга
+  referral_months: number; // сколько месяцев после регистрации друга действует процент (0 — без ограничения)
   insurance_percent: number;
   delivery_methods: string;
   warehouse_address: string;
@@ -14,6 +16,8 @@ export const DEFAULT_SETTINGS: Settings = {
   cny_rate: 13.5,
   service_fee: 800,
   referral_bonus: 300,
+  referral_percent: 2,
+  referral_months: 0,
   insurance_percent: 0,
   delivery_methods: 'Авиа — 7–12 дней, Авто — 15–25 дней',
   warehouse_address: 'Адрес склада пока не задан. Напишите менеджеру.\n\nУкажите {CODE} в имени получателя.',
@@ -28,6 +32,8 @@ export async function getSettings(): Promise<Settings> {
   s.cny_rate = Number(s.cny_rate) || DEFAULT_SETTINGS.cny_rate;
   s.service_fee = Number(s.service_fee) || 0;
   s.referral_bonus = Number(s.referral_bonus) || 0;
+  s.referral_percent = Number(s.referral_percent) || 0;
+  s.referral_months = Math.max(0, Math.floor(Number(s.referral_months) || 0));
   s.insurance_percent = Number(s.insurance_percent) || 0;
   return s;
 }

@@ -8,7 +8,7 @@ import { done, fail, num, str } from '@/lib/forms';
 import { notify } from '@/lib/notify';
 import { uploadPhotos } from '@/lib/upload';
 import { getSettings } from '@/lib/settings';
-import { tierOf } from '@/lib/loyalty';
+import { tierOf, loadTiers } from '@/lib/loyalty';
 import { ORDER_STATUS, SHIPMENT_STATUS, kg, money } from '@/lib/format';
 import { parseClientCode, clientCode, PREFIX } from '@/lib/config';
 import { generateTrack } from '@/lib/track';
@@ -123,6 +123,7 @@ export async function setOrderStatus(fd: FormData) {
     await ensureParcel(o, { status: 'incoming', track: trackUsed });
   } else if (status === 'at_warehouse') {
     await ensureParcel(o, { status: 'in_stock', weight_kg: weight, photo_urls: [...(o.photo_urls ?? []), ...photos], arrived_at: now(), track: trackUsed });
+    await awardOrder(id, staff.id); // кешбэк от стоимости товара, уровень и рефералы
   } else if (status === 'cancelled') {
     await db().from('parcels').delete().eq('order_id', id).eq('status', 'incoming');
     // Возвращаем ровно то, что реально было списано с баланса по этому заказу (за вычетом уже возвращённого).
@@ -145,7 +146,7 @@ export async function setOrderStatus(fd: FormData) {
 /* ======================= Склад ======================= */
 
 export async function receiveParcel(fd: FormData) {
-  await requireStaff();
+  const staff = await requireStaff();
   const id = str(fd, 'id');
   const back = '/admin/parcels';
   const weight = num(fd, 'weight');
@@ -169,6 +170,7 @@ export async function receiveParcel(fd: FormData) {
         .from('orders')
         .update({ status: 'at_warehouse', photo_urls: [...(o.photo_urls ?? []), ...photos], updated_at: now() })
         .eq('id', p.order_id);
+      await awardOrder(p.order_id, staff.id); // кешбэк от стоимости товара, уровень и рефералы
     }
   }
 
@@ -273,48 +275,90 @@ export async function calcShipment(fd: FormData) {
   done(back, `Расчёт сохранён: ${money(cost)}. Клиент уведомлён`);
 }
 
-async function awardDelivery(shipment: { id: string; no: number; user_id: string; cost_rub: number | null; weight_kg: number | null }, staffId: string) {
+/**
+ * При «Получено» копим вес отправленного. Кешбэк и рефералы теперь считаются от стоимости ТОВАРА
+ * и начисляются, когда заказ приехал на склад (см. awardOrder).
+ */
+async function awardDelivery(shipment: { id: string; no: number; user_id: string; cost_rub: number | null; weight_kg: number | null }) {
   const { data: claimed } = await db()
     .from('shipments')
-    .update({ cashback_paid: true })
+    .update({ cashback_paid: true }) // метка «учтено», чтобы вес не добавился дважды
     .eq('id', shipment.id)
     .eq('cashback_paid', false)
     .select('id')
     .maybeSingle();
-  if (!claimed) return; // уже начислено
+  if (!claimed) return; // уже учтено
 
-  const { data: user } = await db().from('users').select('*').eq('id', shipment.user_id).single();
+  const w = Number(shipment.weight_kg) || 0;
+  if (w > 0) {
+    const { data: user } = await db().from('users').select('shipped_kg').eq('id', shipment.user_id).single();
+    await db().from('users').update({ shipped_kg: Number(user?.shipped_kg ?? 0) + w }).eq('id', shipment.user_id);
+  }
+}
+
+/**
+ * Заказ приехал на склад. Каждый заказ учитывается один раз (orders.cashback_paid):
+ * 1) кешбэк по уровню клиента от стоимости товара;
+ * 2) сумма выкупа растёт (по ней определяется уровень);
+ * 3) рефералы: другу приветственный бонус (один раз), пригласившему процент с заказа друга (в пределах срока).
+ */
+async function awardOrder(orderId: string, staffId: string) {
+  const { data: o } = await db()
+    .from('orders')
+    .update({ cashback_paid: true })
+    .eq('id', orderId)
+    .eq('cashback_paid', false)
+    .eq('status', 'at_warehouse')
+    .select('id,no,user_id,total_rub')
+    .maybeSingle();
+  if (!o) return;
+  const goods = round2(Number(o.total_rub) || 0);
+  if (!(goods > 0)) return;
+
+  const { data: user } = await db().from('users').select('*').eq('id', o.user_id).single();
   const u = user as User;
+  const settings = await getSettings();
+  const tiers = await loadTiers();
 
-  // 1. Кешбэк по текущему уровню
-  const pct = tierOf(u.shipped_kg).tier.pct;
-  const cashback = round2((Number(shipment.cost_rub) || 0) * (pct / 100));
+  // 1. Кешбэк по уровню клиента на момент прихода заказа
+  const before = tierOf(u.spent_rub, tiers);
+  const cashback = round2((goods * before.tier.pct) / 100);
   if (cashback > 0) {
-    await applyTx(u.id, cashback, 'cashback', `Кешбэк ${pct}% за отправление #${shipment.no}`, shipment.id, staffId);
-    await notify(u.id, `Кешбэк ${money(cashback)} за отправление #${shipment.no} зачислен на баланс`, '/more/balance');
+    await applyTx(u.id, cashback, 'cashback', `Кешбэк ${before.tier.pct}% за заказ #${o.no}`, o.id, staffId);
+    await notify(u.id, `Кешбэк ${money(cashback)} (${before.tier.pct}% от стоимости товара) за заказ #${o.no} зачислен на баланс`, '/more/balance');
   }
 
-  // 2. Накопленный вес
-  const w = Number(shipment.weight_kg) || 0;
-  if (w > 0) await db().from('users').update({ shipped_kg: Number(u.shipped_kg) + w }).eq('id', u.id);
+  // 2. Накопленная сумма выкупа
+  const spentNow = round2(Number(u.spent_rub) + goods);
+  await db().from('users').update({ spent_rub: spentNow }).eq('id', u.id);
+  const after = tierOf(spentNow, tiers);
+  if (after.index > before.index) {
+    await notify(u.id, `Новый уровень: «${after.tier.name}». Кешбэк теперь ${after.tier.pct}%`, '/more/referral');
+  }
 
-  // 3. Реферальный бонус — один раз
-  if (u.referred_by && !u.referral_bonus_paid) {
-    const { data: flag } = await db()
-      .from('users')
-      .update({ referral_bonus_paid: true })
-      .eq('id', u.id)
-      .eq('referral_bonus_paid', false)
-      .select('id')
-      .maybeSingle();
-    if (flag) {
-      const bonus = (await getSettings()).referral_bonus;
-      if (bonus > 0) {
-        await applyTx(u.id, bonus, 'referral', 'Бонус за первое отправление по приглашению', shipment.id, staffId);
-        await applyTx(u.referred_by, bonus, 'referral', `Бонус: ваш друг получил первую посылку`, shipment.id, staffId);
-        await notify(u.referred_by, `Ваш друг получил первую посылку — +${money(bonus)}`, '/more/balance');
-        await notify(u.id, `Бонус за приглашение: +${money(bonus)}`, '/more/balance');
+  // 3. Рефералы
+  if (u.referred_by) {
+    // Приветственный бонус другу: один раз, за первый выкупленный заказ
+    if (!u.referral_bonus_paid && settings.referral_bonus > 0) {
+      const { data: flag } = await db()
+        .from('users')
+        .update({ referral_bonus_paid: true })
+        .eq('id', u.id)
+        .eq('referral_bonus_paid', false)
+        .select('id')
+        .maybeSingle();
+      if (flag) {
+        await applyTx(u.id, settings.referral_bonus, 'referral', 'Приветственный бонус по приглашению', o.id, staffId);
+        await notify(u.id, `Приветственный бонус за приглашение: +${money(settings.referral_bonus)}`, '/more/balance');
       }
+    }
+    // Процент пригласившему с каждого заказа друга, пока не истёк срок (0 месяцев — без ограничения)
+    const months = settings.referral_months;
+    const withinTerm = months === 0 || Date.now() - new Date(u.created_at).getTime() <= months * 30.44 * 24 * 3600 * 1000;
+    const refAmount = round2((goods * settings.referral_percent) / 100);
+    if (settings.referral_percent > 0 && withinTerm && refAmount > 0) {
+      await applyTx(u.referred_by, refAmount, 'referral', `Процент ${settings.referral_percent}% с заказа #${o.no} вашего друга`, o.id, staffId);
+      await notify(u.referred_by, `Заказ вашего друга выкуплен: вам +${money(refAmount)}`, '/more/balance');
     }
   }
 }
@@ -362,7 +406,7 @@ export async function setShipmentStatus(fd: FormData) {
   } else if (['sent', 'in_transit', 'arrived', 'delivered'].includes(status)) {
     await db().from('parcels').update({ status: 'shipped' }).eq('shipment_id', id);
   }
-  if (status === 'delivered') await awardDelivery(s, staff.id);
+  if (status === 'delivered') await awardDelivery(s);
 
   if (s.status !== status) await notify(s.user_id, text, `/shipments/${id}`);
   revalidatePath('/admin/shipments');
@@ -441,7 +485,9 @@ export async function setRole(fd: FormData) {
 export async function saveSettings(fd: FormData) {
   await requireAdmin();
   const back = '/admin/settings';
-  const numbers = ['cny_rate', 'service_fee', 'referral_bonus', 'insurance_percent'];
+  const numbers = ['cny_rate', 'service_fee', 'referral_bonus', 'referral_percent', 'referral_months', 'insurance_percent'];
+  if (num(fd, 'referral_percent') > 100) fail(back, 'Реферальный процент не может быть больше 100');
+  if (!Number.isInteger(num(fd, 'referral_months'))) fail(back, 'Срок в месяцах — целое число (0 — без ограничения)');
   const texts = ['warehouse_address', 'topup_instructions'];
   const rows: { key: string; value: unknown }[] = [];
   for (const k of numbers) {
@@ -635,4 +681,31 @@ export async function deleteSurcharge(fd: FormData) {
   if (id) await db().from('surcharge_rules').delete().eq('id', id);
   revalidatePath(PRICING);
   done(PRICING, 'Удалено');
+}
+
+/* ======================= Уровни лояльности (страница /admin/settings) ======================= */
+
+export async function saveTier(fd: FormData) {
+  await requireAdmin();
+  const back = '/admin/settings';
+  const id = str(fd, 'id');
+  const name = str(fd, 'name');
+  const from = str(fd, 'from_rub') === '' ? 0 : num(fd, 'from_rub');
+  const pct = str(fd, 'pct') === '' ? 0 : num(fd, 'pct');
+  if (!name) fail(back, 'Укажите название уровня');
+  if (!Number.isFinite(from) || from < 0) fail(back, 'Порог — не меньше 0');
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) fail(back, 'Кешбэк — от 0 до 100%');
+  const row = { name, from_rub: round2(from), pct: round2(pct), active: fd.get('active') === 'on', sort: sortOf(fd) };
+  const { error } = id ? await db().from('loyalty_tiers').update(row).eq('id', id) : await db().from('loyalty_tiers').insert(row);
+  if (error) fail(back, 'Не удалось сохранить уровень');
+  revalidatePath('/', 'layout');
+  done(back, id ? 'Уровень сохранён' : 'Уровень добавлен');
+}
+
+export async function deleteTier(fd: FormData) {
+  await requireAdmin();
+  const id = str(fd, 'id');
+  if (id) await db().from('loyalty_tiers').delete().eq('id', id);
+  revalidatePath('/', 'layout');
+  done('/admin/settings', 'Уровень удалён');
 }

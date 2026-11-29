@@ -4,14 +4,14 @@ import { requireUser } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { clientCode, SUPPORT_LINK, CHANNEL } from '@/lib/config';
 import { money, ORDER_STATUS, SHIPMENT_STATUS, ACTIVE_ORDER_STATUSES, ACTIVE_SHIPMENT_STATUSES, kg } from '@/lib/format';
-import { tierOf } from '@/lib/loyalty';
+import { tierOf, loadTiers } from '@/lib/loyalty';
 import Copy from '@/components/Copy';
 import { Badge, Empty } from '@/components/ui';
 
 export default async function HomePage() {
   const u = await requireUser();
   const code = clientCode(u.client_no);
-  const { tier, next, progress } = tierOf(u.shipped_kg);
+  const { tier, next, progress } = tierOf(u.spent_rub, await loadTiers());
 
   const [orders, shipments, stock, ordersCount] = await Promise.all([
     db().from('orders').select('id,no,title,url,status').eq('user_id', u.id).in('status', ACTIVE_ORDER_STATUSES).order('created_at', { ascending: false }).limit(5),
@@ -63,8 +63,8 @@ export default async function HomePage() {
         </div>
         <div className="xs muted">
           {next
-            ? `${Number(u.shipped_kg)} из ${next.from} кг до уровня «${next.name}» — кешбэк ${next.pct}%`
-            : 'Максимальный уровень — кешбэк 3%'}
+            ? `Выкуплено ${money(u.spent_rub)} из ${money(next.from)} до уровня «${next.name}»: кешбэк ${next.pct}%`
+            : `Максимальный уровень: кешбэк ${tier.pct}% от стоимости товара`}
         </div>
         <div className="row mt">
           <Link href="/more/balance" className="btn primary grow">

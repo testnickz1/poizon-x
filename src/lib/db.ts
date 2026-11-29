@@ -26,6 +26,7 @@ export type User = {
   role: Role;
   balance: number;
   shipped_kg: number;
+  spent_rub: number; // сумма выкупленных товаров, ₽ (по ней определяется уровень)
   referred_by: string | null;
   referral_bonus_paid: boolean;
   notify: boolean;
