@@ -8,18 +8,47 @@ import Submit from '@/components/Submit';
 import ShipmentCalc from '@/components/ShipmentCalc';
 import { getSettings } from '@/lib/settings';
 import type { Rule } from '@/lib/commission';
+import type { ExtraService, Line, SurchargeRule } from '@/lib/extras';
 import { Badge, Flash, KV, Photos, Title } from '@/components/ui';
 
 export default async function AdminShipment({ params, searchParams }: { params: { id: string }; searchParams: { error?: string; ok?: string } }) {
   const { data: s } = await db().from('shipments').select('*').eq('id', params.id).maybeSingle();
   if (!s) notFound();
-  const [{ data: user }, { data: parcels }, { data: rulesData }, settings, { data: tariffsData }] = await Promise.all([
+  const [{ data: user }, { data: parcels }, { data: rulesData }, settings, { data: tariffsData }, { data: servicesData }, { data: surchargesData }, { data: linesData }] = await Promise.all([
     db().from('users').select('*').eq('id', s.user_id).single(),
     db().from('parcels').select('id,no,title,weight_kg,photo_urls,order_id').eq('shipment_id', s.id),
     db().from('commission_rules').select('*').eq('active', true).order('sort').order('min_kg'),
     getSettings(),
     db().from('delivery_tariffs').select('name,per_kg,min_cost').eq('active', true),
+    db().from('extra_services').select('*').eq('active', true).order('sort').order('name'),
+    db().from('surcharge_rules').select('*').eq('active', true).order('sort').order('name'),
+    db().from('shipment_lines').select('kind,ref_id,name,amount,note').eq('shipment_id', s.id).order('created_at'),
   ]);
+  const services: ExtraService[] = (servicesData ?? []).map((x) => ({
+    id: x.id,
+    name: x.name,
+    description: x.description ?? null,
+    calc_type: x.calc_type,
+    value: Number(x.value),
+    methods: x.methods ?? [],
+    categories: x.categories ?? [],
+    client_choice: !!x.client_choice,
+  }));
+  const surcharges: SurchargeRule[] = (surchargesData ?? []).map((x) => ({
+    id: x.id,
+    name: x.name,
+    kind: x.kind,
+    calc_type: x.calc_type,
+    value: Number(x.value),
+    applies_to: x.applies_to,
+    methods: x.methods ?? [],
+    categories: x.categories ?? [],
+    min_kg: Number(x.min_kg),
+    max_kg: x.max_kg == null ? null : Number(x.max_kg),
+    auto_apply: !!x.auto_apply,
+  }));
+  const savedLines: Line[] = (linesData ?? []).map((l) => ({ kind: l.kind, ref_id: l.ref_id ?? null, name: l.name, amount: Number(l.amount), note: l.note ?? null }));
+  const requestedNames = services.filter((x) => (s.requested_services ?? []).includes(x.id)).map((x) => x.name);
   // Тариф доставки по способу, который выбрал клиент (совпадение названия)
   const tariffRow = (tariffsData ?? []).find((t) => t.name.trim() === (s.method ?? '').trim());
   const tariff = tariffRow ? { name: tariffRow.name, per_kg: Number(tariffRow.per_kg), min_cost: Number(tariffRow.min_cost) } : null;
@@ -59,9 +88,13 @@ export default async function AdminShipment({ params, searchParams }: { params: 
           <KV k="Клиент"><Link href={`/admin/users/${u.id}`} style={{ color: 'var(--accent)' }}>{clientCode(u.client_no)} · {u.name}</Link></KV>
           <KV k="Баланс клиента">{money(u.balance)}</KV>
           <KV k="Способ">{s.method || '—'}</KV>
+          {requestedNames.length > 0 && <KV k="Услуги, выбранные клиентом">{requestedNames.join(', ')}</KV>}
           <KV k="Создано">{dateRu(s.created_at)}</KV>
           <KV k="Вес (клиентский итог)">{kg(total)}</KV>
           <KV k="Вес после упаковки">{s.weight_kg != null ? kg(s.weight_kg) : '—'}</KV>
+          {savedLines.map((l, i) => (
+            <KV key={i} k={l.name}>{l.amount < 0 ? '−' : '+'}{money(Math.abs(l.amount))}{l.note ? ` · ${l.note}` : ''}</KV>
+          ))}
           <KV k="Стоимость">{s.cost_rub != null ? money(s.cost_rub) : '—'}</KV>
           <KV k="Трек">{s.track || '—'}</KV>
         </div>
@@ -93,6 +126,12 @@ export default async function AdminShipment({ params, searchParams }: { params: 
           insurancePct={settings.insurance_percent}
           fallbackFee={settings.service_fee}
           tariff={tariff}
+          method={s.method ?? ''}
+          places={(parcels ?? []).length || 1}
+          services={services}
+          surcharges={surcharges}
+          requestedServiceIds={s.requested_services ?? []}
+          initialLines={savedLines}
           initial={{
             delivery: s.delivery_rub != null ? Number(s.delivery_rub) : null,
             insurance: s.insurance_rub != null ? Number(s.insurance_rub) : null,

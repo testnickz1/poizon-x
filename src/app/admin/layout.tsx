@@ -27,7 +27,12 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     { href: '/admin/shipments', label: 'Отправления', badge: shipmentsTodo },
     { href: '/admin/topups', label: 'Пополнения', badge: topupsTodo },
     { href: '/admin/users', label: 'Клиенты' },
-    ...(u.role === 'admin' ? [{ href: '/admin/settings', label: 'Настройки' }] : []),
+    ...(u.role === 'admin'
+      ? [
+          { href: '/admin/pricing', label: 'Цены и услуги' },
+          { href: '/admin/settings', label: 'Настройки' },
+        ]
+      : []),
   ];
   return (
     <div className="admin">

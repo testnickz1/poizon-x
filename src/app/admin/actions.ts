@@ -12,6 +12,7 @@ import { tierOf } from '@/lib/loyalty';
 import { ORDER_STATUS, SHIPMENT_STATUS, kg, money } from '@/lib/format';
 import { parseClientCode, clientCode, PREFIX } from '@/lib/config';
 import { generateTrack } from '@/lib/track';
+import { sanitizeLines, sumLines, splitList, type Line } from '@/lib/extras';
 
 const now = () => new Date().toISOString();
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -208,7 +209,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const numOrZero = (fd: FormData, key: string) => (str(fd, key) === '' ? 0 : num(fd, key));
 
 export async function calcShipment(fd: FormData) {
-  await requireStaff();
+  const staff = await requireStaff();
   const id = str(fd, 'id');
   const back = `/admin/shipments/${id}`;
   const weight = num(fd, 'weight');
@@ -216,9 +217,19 @@ export async function calcShipment(fd: FormData) {
   const insurance = numOrZero(fd, 'insurance');
   const commission = numOrZero(fd, 'commission');
   if (!(weight > 0)) fail(back, 'Укажите вес');
-  if (![delivery, insurance, commission].every((v) => Number.isFinite(v) && v >= 0)) fail(back, 'Суммы не могут быть отрицательными');
-  const cost = round2(delivery + insurance + commission);
-  if (!(cost > 0)) fail(back, 'Укажите хотя бы одну составляющую стоимости');
+  if (![delivery, insurance, commission].every((v) => Number.isFinite(v) && v >= 0)) fail(back, 'Суммы доставки, страховки и комиссии не могут быть отрицательными');
+
+  // Услуги, надбавки, скидки и ручная корректировка приходят списком строк (JSON из формы расчёта)
+  let lines: Line[] = [];
+  try {
+    lines = sanitizeLines(JSON.parse(str(fd, 'lines') || '[]'));
+  } catch {
+    fail(back, 'Не удалось разобрать услуги и надбавки. Обновите страницу и повторите');
+  }
+  if (lines.some((l) => l.kind === 'adjustment' && !l.note)) fail(back, 'Для ручной корректировки укажите комментарий');
+  const extras = sumLines(lines);
+  const cost = round2(delivery + insurance + commission + extras);
+  if (!(cost > 0)) fail(back, 'Итоговая стоимость должна быть больше нуля');
   const ruleId = str(fd, 'rule_id');
 
   const { data: s } = await db()
@@ -228,10 +239,13 @@ export async function calcShipment(fd: FormData) {
       delivery_rub: round2(delivery),
       insurance_rub: round2(insurance),
       commission_rub: round2(commission),
+      extras_rub: extras,
       category: str(fd, 'category') || null,
       commission_rule_id: UUID_RE.test(ruleId) ? ruleId : null,
       cost_rub: cost,
       status: 'priced',
+      priced_by: staff.id,
+      priced_at: now(),
       updated_at: now(),
     })
     .eq('id', id)
@@ -240,9 +254,18 @@ export async function calcShipment(fd: FormData) {
     .maybeSingle();
   if (!s) fail(back, 'Отправление уже оплачено или отменено — пересчитать нельзя');
 
+  // Пересохраняем строки расчёта (снимок названий и сумм)
+  await db().from('shipment_lines').delete().eq('shipment_id', id);
+  if (lines.length > 0) {
+    await db()
+      .from('shipment_lines')
+      .insert(lines.map((l) => ({ shipment_id: id, kind: l.kind, ref_id: l.ref_id, name: l.name, amount: l.amount, note: l.note ?? null, created_by: staff.id })));
+  }
+
+  const lineText = lines.map((l) => `\n• ${l.name}: ${l.amount < 0 ? '−' : '+'}${money(Math.abs(l.amount))}`).join('');
   await notify(
     s.user_id,
-    `Отправление #${s.no} рассчитано: ${kg(weight)}\nДоставка ${money(delivery)} · страховка ${money(insurance)} · комиссия ${money(commission)}\nИтого ${money(cost)}. Оплатите в приложении`,
+    `Отправление #${s.no} рассчитано: ${kg(weight)}\nДоставка ${money(delivery)} · страховка ${money(insurance)} · комиссия ${money(commission)}${lineText}\nИтого ${money(cost)}. Оплатите в приложении`,
     `/shipments/${id}`,
   );
   revalidatePath('/admin/shipments');
@@ -419,7 +442,7 @@ export async function saveSettings(fd: FormData) {
   await requireAdmin();
   const back = '/admin/settings';
   const numbers = ['cny_rate', 'service_fee', 'referral_bonus', 'insurance_percent'];
-  const texts = ['delivery_methods', 'warehouse_address', 'topup_instructions'];
+  const texts = ['warehouse_address', 'topup_instructions'];
   const rows: { key: string; value: unknown }[] = [];
   for (const k of numbers) {
     const v = num(fd, k);
@@ -433,13 +456,22 @@ export async function saveSettings(fd: FormData) {
   done(back, 'Настройки сохранены');
 }
 
-/* ======================= Виды комиссии ======================= */
+/* ======================= Цены и услуги (страница /admin/pricing) ======================= */
+
+const PRICING = '/admin/pricing';
+const sortOf = (fd: FormData) => {
+  const n = Math.floor(num(fd, 'sort'));
+  return Number.isFinite(n) ? n : 0;
+};
+const optNum = (fd: FormData, key: string) => (str(fd, key) === '' ? null : num(fd, key));
+
+/* ----- Виды комиссии ----- */
 
 const FEE_TYPE_KEYS = ['fixed', 'percent', 'per_kg'];
 
 export async function saveRule(fd: FormData) {
   await requireAdmin();
-  const back = '/admin/settings';
+  const back = PRICING;
   const id = str(fd, 'id');
   const name = str(fd, 'name');
   const value = num(fd, 'value');
@@ -449,7 +481,6 @@ export async function saveRule(fd: FormData) {
   if (!Number.isFinite(value) || value < 0) fail(back, 'Укажите размер комиссии');
   if (feeType === 'percent' && value > 100) fail(back, 'Процент не может быть больше 100');
 
-  const sortRaw = Math.floor(num(fd, 'sort'));
   const row = {
     name,
     category: str(fd, 'category') || null,
@@ -458,7 +489,7 @@ export async function saveRule(fd: FormData) {
     fee_type: feeType,
     value: round2(value),
     active: fd.get('active') === 'on',
-    sort: Number.isFinite(sortRaw) ? sortRaw : 0,
+    sort: sortOf(fd),
   };
   const { error } = id
     ? await db().from('commission_rules').update(row).eq('id', id)
@@ -472,35 +503,136 @@ export async function deleteRule(fd: FormData) {
   await requireAdmin();
   const id = str(fd, 'id');
   if (id) await db().from('commission_rules').delete().eq('id', id);
-  revalidatePath('/admin/settings');
-  done('/admin/settings', 'Правило удалено');
+  revalidatePath(PRICING);
+  done(PRICING, 'Правило удалено');
 }
 
-/* ======================= Тарифы доставки ======================= */
+/* ----- Виды доставки (тарифы) ----- */
 
 export async function saveTariff(fd: FormData) {
   await requireAdmin();
-  const back = '/admin/settings';
+  const back = PRICING;
   const id = str(fd, 'id');
   const name = str(fd, 'name');
   const perKg = num(fd, 'per_kg');
   const minRaw = str(fd, 'min_cost');
   const minCost = minRaw === '' ? 0 : num(fd, 'min_cost');
-  if (!name) fail(back, 'Укажите название тарифа');
+  if (!name) fail(back, 'Укажите название вида доставки');
   if (!Number.isFinite(perKg) || perKg < 0) fail(back, 'Укажите стоимость за 1 кг');
   if (!Number.isFinite(minCost) || minCost < 0) fail(back, 'Минимальная стоимость — не меньше 0');
-  const sortRaw = Math.floor(num(fd, 'sort'));
-  const row = { name, per_kg: round2(perKg), min_cost: round2(minCost), active: fd.get('active') === 'on', sort: Number.isFinite(sortRaw) ? sortRaw : 0 };
+  const row = {
+    name,
+    days: str(fd, 'days') || null,
+    description: str(fd, 'description') || null,
+    per_kg: round2(perKg),
+    min_cost: round2(minCost),
+    active: fd.get('active') === 'on',
+    sort: sortOf(fd),
+  };
   const { error } = id ? await db().from('delivery_tariffs').update(row).eq('id', id) : await db().from('delivery_tariffs').insert(row);
-  if (error) fail(back, 'Не удалось сохранить тариф');
+  if (error) fail(back, 'Не удалось сохранить вид доставки');
   revalidatePath(back);
-  done(back, id ? 'Тариф сохранён' : 'Тариф добавлен');
+  revalidatePath('/shipments/new');
+  done(back, id ? 'Вид доставки сохранён' : 'Вид доставки добавлен');
 }
 
 export async function deleteTariff(fd: FormData) {
   await requireAdmin();
   const id = str(fd, 'id');
   if (id) await db().from('delivery_tariffs').delete().eq('id', id);
-  revalidatePath('/admin/settings');
-  done('/admin/settings', 'Тариф удалён');
+  revalidatePath(PRICING);
+  done(PRICING, 'Вид доставки удалён');
+}
+
+/* ----- Доп. услуги ----- */
+
+const SERVICE_CALC_KEYS = ['fixed', 'per_kg', 'per_place', 'percent_goods', 'percent_delivery'];
+
+export async function saveService(fd: FormData) {
+  await requireAdmin();
+  const back = PRICING;
+  const id = str(fd, 'id');
+  const name = str(fd, 'name');
+  const calc = str(fd, 'calc_type');
+  const value = str(fd, 'value') === '' ? 0 : num(fd, 'value');
+  if (!name) fail(back, 'Укажите название услуги');
+  if (!SERVICE_CALC_KEYS.includes(calc)) fail(back, 'Выберите, как считать услугу');
+  if (!Number.isFinite(value) || value < 0) fail(back, 'Стоимость услуги — не меньше 0');
+  if (calc.startsWith('percent') && value > 1000) fail(back, 'Процент слишком большой');
+  const row = {
+    name,
+    description: str(fd, 'description') || null,
+    calc_type: calc,
+    value: round2(value),
+    methods: splitList(str(fd, 'methods')),
+    categories: splitList(str(fd, 'categories')),
+    client_choice: fd.get('client_choice') === 'on',
+    active: fd.get('active') === 'on',
+    sort: sortOf(fd),
+  };
+  const { error } = id ? await db().from('extra_services').update(row).eq('id', id) : await db().from('extra_services').insert(row);
+  if (error) fail(back, 'Не удалось сохранить услугу');
+  revalidatePath(back);
+  revalidatePath('/shipments/new');
+  done(back, id ? 'Услуга сохранена' : 'Услуга добавлена');
+}
+
+export async function deleteService(fd: FormData) {
+  await requireAdmin();
+  const id = str(fd, 'id');
+  if (id) await db().from('extra_services').delete().eq('id', id);
+  revalidatePath(PRICING);
+  done(PRICING, 'Услуга удалена');
+}
+
+/* ----- Надбавки и скидки ----- */
+
+const SURCHARGE_CALC_KEYS = ['fixed', 'percent', 'per_kg'];
+const SURCHARGE_BASE_KEYS = ['delivery', 'commission', 'insurance', 'goods', 'services', 'total'];
+
+export async function saveSurcharge(fd: FormData) {
+  await requireAdmin();
+  const back = PRICING;
+  const id = str(fd, 'id');
+  const name = str(fd, 'name');
+  const kind = str(fd, 'kind');
+  const calc = str(fd, 'calc_type');
+  const base = str(fd, 'applies_to');
+  const value = str(fd, 'value') === '' ? 0 : num(fd, 'value');
+  const minKg = str(fd, 'min_kg') === '' ? 0 : num(fd, 'min_kg');
+  const maxKg = optNum(fd, 'max_kg');
+  if (!name) fail(back, 'Укажите название');
+  if (!['surcharge', 'discount'].includes(kind)) fail(back, 'Выберите: надбавка или скидка');
+  if (!SURCHARGE_CALC_KEYS.includes(calc)) fail(back, 'Выберите, как считать');
+  if (!SURCHARGE_BASE_KEYS.includes(base)) fail(back, 'Выберите, к чему применяется');
+  if (!Number.isFinite(value) || value < 0) fail(back, 'Размер — не меньше 0');
+  if (calc === 'percent' && value > (kind === 'discount' ? 100 : 1000)) fail(back, kind === 'discount' ? 'Скидка не может быть больше 100%' : 'Процент слишком большой');
+  if (!Number.isFinite(minKg) || minKg < 0) fail(back, 'Вес «от» — не меньше 0');
+  if (maxKg != null && (!Number.isFinite(maxKg) || maxKg <= minKg)) fail(back, 'Вес «до» должен быть больше веса «от»');
+  const row = {
+    name,
+    kind,
+    calc_type: calc,
+    value: round2(value),
+    applies_to: base,
+    methods: splitList(str(fd, 'methods')),
+    categories: splitList(str(fd, 'categories')),
+    min_kg: minKg,
+    max_kg: maxKg,
+    auto_apply: fd.get('auto_apply') === 'on',
+    active: fd.get('active') === 'on',
+    sort: sortOf(fd),
+  };
+  const { error } = id ? await db().from('surcharge_rules').update(row).eq('id', id) : await db().from('surcharge_rules').insert(row);
+  if (error) fail(back, 'Не удалось сохранить правило');
+  revalidatePath(back);
+  done(back, id ? 'Сохранено' : 'Добавлено');
+}
+
+export async function deleteSurcharge(fd: FormData) {
+  await requireAdmin();
+  const id = str(fd, 'id');
+  if (id) await db().from('surcharge_rules').delete().eq('id', id);
+  revalidatePath(PRICING);
+  done(PRICING, 'Удалено');
 }

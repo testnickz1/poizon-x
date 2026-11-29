@@ -45,6 +45,6 @@ export async function POST(req: Request) {
   if (error || !created) return NextResponse.json({ ok: false, error: 'Не удалось создать аккаунт' }, { status: 500 });
   const u = created as User;
   await createSession(u.id);
-  await notifyStaff(`Новый клиент ${clientCode(u.client_no)} · ${u.name}`);
+  await notifyStaff(`👤 Новый клиент ${clientCode(u.client_no)} · ${u.name}`, `/admin/users/${u.id}`, 'Открыть клиента');
   return NextResponse.json({ ok: true, created: true });
 }

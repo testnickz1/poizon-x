@@ -9,7 +9,8 @@ import { fail, num, safeNext, str } from '@/lib/forms';
 import { notifyStaff } from '@/lib/notify';
 import { clientCode } from '@/lib/config';
 import { platformFromUrl, money, TOPUP_METHODS } from '@/lib/format';
-import { getSettings, methodsList } from '@/lib/settings';
+import { getDeliveryMethods } from '@/lib/settings';
+import { serviceAvailable } from '@/lib/extras';
 
 /* ---------------- Заказы ---------------- */
 
@@ -38,7 +39,7 @@ export async function createOrder(fd: FormData) {
     .single();
   if (error || !data) fail('/orders/new', 'Не удалось создать заказ. Попробуйте ещё раз.');
 
-  await notifyStaff(`🛒 Новый заказ #${data.no} · ${clientCode(u.client_no)}\n${url}\n¥${price} × ${qty}`);
+  await notifyStaff(`🛒 Новый заказ #${data.no} · ${clientCode(u.client_no)} · ${u.name}\n${url}\n¥${price} × ${qty}`, `/admin/orders/${data.id}`, `Открыть заказ #${data.no}`);
   revalidatePath('/orders');
   redirect(`/orders/${data.id}`);
 }
@@ -85,7 +86,7 @@ export async function payOrder(fd: FormData) {
     fail(back, 'Не удалось списать оплату. Попробуйте позже.');
   }
 
-  await notifyStaff(`💰 Заказ #${o.no} оплачен · ${clientCode(u.client_no)} · ${money(total)}`);
+  await notifyStaff(`💰 Заказ #${o.no} оплачен · ${clientCode(u.client_no)} · ${money(total)}`, `/admin/orders/${o.id}`, `Открыть заказ #${o.no}`);
   revalidatePath('/orders');
   revalidatePath(back);
   revalidatePath('/home');
@@ -121,14 +122,26 @@ export async function createShipment(fd: FormData) {
   const { data: addr } = await db().from('addresses').select('*').eq('id', addressId).eq('user_id', u.id).maybeSingle();
   if (!addr) fail('/shipments/new', 'Адрес не найден');
 
-  const settings = await getSettings();
-  const methods = methodsList(settings);
-  if (methods.length > 0 && !methods.includes(method)) fail('/shipments/new', 'Выберите способ доставки');
+  const methods = (await getDeliveryMethods()).map((m) => m.name);
+  if (methods.length > 0 && !methods.includes(method)) fail('/shipments/new', 'Выберите вид доставки');
+
+  // Услуги, которые клиент отметил при оформлении: только активные, доступные клиенту и подходящие к виду доставки
+  const askedIds = fd.getAll('service').map(String).filter(Boolean);
+  let requestedServices: string[] = [];
+  if (askedIds.length > 0) {
+    const { data: svcs } = await db()
+      .from('extra_services')
+      .select('id,methods,categories,active,client_choice')
+      .in('id', askedIds)
+      .eq('active', true)
+      .eq('client_choice', true);
+    requestedServices = (svcs ?? []).filter((x) => serviceAvailable({ methods: x.methods ?? [], categories: [], active: true }, method, '')).map((x) => x.id);
+  }
 
   const addressText = `${addr.recipient}, ${addr.phone}, ${addr.city}, ${addr.address}`;
   const { data: sh, error } = await db()
     .from('shipments')
-    .insert({ user_id: u.id, address_text: addressText, method: method || null, comment: str(fd, 'comment') || null })
+    .insert({ user_id: u.id, address_text: addressText, method: method || null, comment: str(fd, 'comment') || null, requested_services: requestedServices })
     .select('id,no')
     .single();
   if (error || !sh) fail('/shipments/new', 'Не удалось создать отправление');
@@ -146,7 +159,7 @@ export async function createShipment(fd: FormData) {
     fail('/shipments/new', 'Выбранные посылки недоступны для отправки');
   }
 
-  await notifyStaff(`🚚 Новое отправление #${sh.no} · ${clientCode(u.client_no)} · посылок: ${taken.length}`);
+  await notifyStaff(`🚚 Новое отправление #${sh.no} · ${clientCode(u.client_no)} · ${u.name} · посылок: ${taken.length}`, `/admin/shipments/${sh.id}`, `Открыть отправление #${sh.no}`);
   revalidatePath('/shipments');
   revalidatePath('/warehouse');
   redirect(`/shipments/${sh.id}`);
@@ -192,7 +205,7 @@ export async function payShipment(fd: FormData) {
     fail(back, 'Не удалось списать оплату. Попробуйте позже.');
   }
 
-  await notifyStaff(`💰 Отправление #${s.no} оплачено · ${clientCode(u.client_no)} · ${money(cost)}`);
+  await notifyStaff(`💰 Отправление #${s.no} оплачено · ${clientCode(u.client_no)} · ${money(cost)}`, `/admin/shipments/${s.id}`, `Открыть отправление #${s.no}`);
   revalidatePath('/shipments');
   revalidatePath(back);
   redirect(back);
@@ -250,7 +263,7 @@ export async function createTopup(fd: FormData) {
   if (!Number.isFinite(amount) || amount < 100) fail('/more/balance', 'Минимальная сумма пополнения — 100 ₽');
   if (!TOPUP_METHODS.includes(method)) fail('/more/balance', 'Выберите способ оплаты');
   await db().from('topups').insert({ user_id: u.id, amount, method, comment: str(fd, 'comment') || null });
-  await notifyStaff(`💳 Заявка на пополнение ${money(amount)} · ${clientCode(u.client_no)} · ${method}`);
+  await notifyStaff(`💳 Заявка на пополнение ${money(amount)} · ${clientCode(u.client_no)} · ${u.name} · ${method}`, '/admin/topups', 'Открыть пополнения');
   revalidatePath('/more/balance');
   redirect('/more/balance?ok=1');
 }

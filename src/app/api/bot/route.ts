@@ -1,10 +1,12 @@
 import { NextResponse } from 'next/server';
 import { tgApi } from '@/lib/telegram';
+import { db } from '@/lib/db';
+import { decodeStaffPath } from '@/lib/notify';
 import { APP_URL, BRAND, CHANNEL } from '@/lib/config';
 
 export const dynamic = 'force-dynamic';
 
-type Update = { message?: { chat: { id: number; type: string }; text?: string } };
+type Update = { message?: { chat: { id: number; type: string }; from?: { id: number }; text?: string } };
 
 const tgLink = (v: string) => (v.startsWith('http') ? v : `https://t.me/${v.replace(/^@/, '')}`);
 
@@ -39,6 +41,15 @@ export async function POST(req: Request) {
   const update = (await req.json().catch(() => ({}))) as Update;
   const msg = update.message;
   const text = msg?.text?.trim() ?? '';
+  // /id работает в любом чате (в том числе в группе): показывает ID чата для TELEGRAM_STAFF_CHAT_ID
+  if (msg && (text === '/id' || text.startsWith('/id@'))) {
+    try {
+      await tgApi('sendMessage', { chat_id: msg.chat.id, text: `ID этого чата: ${msg.chat.id}` });
+    } catch (e) {
+      console.error('bot /id failed', e);
+    }
+    return NextResponse.json({ ok: true });
+  }
   if (!msg || msg.chat.type !== 'private') return NextResponse.json({ ok: true });
 
   const isStart = text === '/start' || text.startsWith('/start ');
@@ -46,6 +57,25 @@ export async function POST(req: Request) {
 
   if (isStart || isHelp) {
     const param = isStart ? (text.split(/\s+/)[1] ?? '') : '';
+
+    // Ссылка из уведомления менеджерам: если нажал менеджер или админ — сразу даём кнопку Mini App с нужным заказом
+    const staffTarget = isStart && APP_URL ? decodeStaffPath(param) : null;
+    if (staffTarget && msg.from) {
+      try {
+        const { data: staff } = await db().from('users').select('id').eq('telegram_id', msg.from.id).in('role', ['manager', 'admin']).maybeSingle();
+        if (staff) {
+          await tgApi('sendMessage', {
+            chat_id: msg.chat.id,
+            text: `Открыть ${staffTarget.label} в админке:`,
+            reply_markup: { inline_keyboard: [[{ text: `Открыть ${staffTarget.label}`, web_app: { url: APP_URL + staffTarget.path } }]] },
+          });
+          return NextResponse.json({ ok: true });
+        }
+      } catch (e) {
+        console.error('bot staff link failed', e);
+      }
+    }
+
     const m = /^ref_(\d+)$/.exec(param);
     const url = `${APP_URL}/login${m ? `?ref=${m[1]}` : ''}`;
     const reply_markup = {

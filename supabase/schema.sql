@@ -224,6 +224,73 @@ alter table shipments
 
 insert into settings (key, value) values ('insurance_percent', '0'::jsonb) on conflict (key) do nothing;
 
+-- ===== Виды доставки, доп. услуги, надбавки и скидки (настраиваются в админке) =====
+
+-- Вид доставки = тариф: добавляем срок и описание
+alter table delivery_tariffs
+  add column if not exists days text,
+  add column if not exists description text;
+
+-- Каталог дополнительных услуг
+create table if not exists extra_services (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  description text,
+  calc_type text not null default 'fixed'
+    check (calc_type in ('fixed','per_kg','per_place','percent_goods','percent_delivery')),
+  value numeric(12,2) not null default 0 check (value >= 0),
+  methods text[] not null default '{}',     -- названия видов доставки, где услуга доступна (пусто — везде)
+  categories text[] not null default '{}',  -- виды товара, для которых услуга доступна (пусто — любые)
+  client_choice boolean not null default true, -- клиент может выбрать услугу при оформлении
+  active boolean not null default false,
+  sort int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+-- Надбавки и скидки (применяются автоматически по условиям или вручную менеджером)
+create table if not exists surcharge_rules (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  kind text not null default 'surcharge' check (kind in ('surcharge','discount')),
+  calc_type text not null default 'fixed' check (calc_type in ('fixed','percent','per_kg')),
+  value numeric(12,2) not null default 0 check (value >= 0),
+  applies_to text not null default 'total'
+    check (applies_to in ('delivery','commission','insurance','goods','services','total')),
+  methods text[] not null default '{}',
+  categories text[] not null default '{}',
+  min_kg numeric not null default 0 check (min_kg >= 0),
+  max_kg numeric check (max_kg is null or max_kg > min_kg),
+  auto_apply boolean not null default true,
+  active boolean not null default false,
+  sort int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+-- Строки расчёта отправления: снимок названий и сумм на момент расчёта
+create table if not exists shipment_lines (
+  id uuid primary key default gen_random_uuid(),
+  shipment_id uuid not null references shipments(id) on delete cascade,
+  kind text not null check (kind in ('service','surcharge','discount','adjustment')),
+  ref_id uuid,
+  name text not null,
+  amount numeric(12,2) not null,  -- со знаком: скидки отрицательные
+  note text,
+  created_by uuid references users(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create index if not exists shipment_lines_shipment_idx on shipment_lines(shipment_id);
+
+alter table shipments
+  add column if not exists requested_services uuid[] not null default '{}',
+  add column if not exists extras_rub numeric(12,2),
+  add column if not exists priced_by uuid references users(id) on delete set null,
+  add column if not exists priced_at timestamptz;
+
+alter table extra_services enable row level security;
+alter table surcharge_rules enable row level security;
+alter table shipment_lines enable row level security;
+grant all on extra_services, surcharge_rules, shipment_lines to service_role;
+
 -- Хранилище фото
 insert into storage.buckets (id, name, public)
 values ('photos', 'photos', true)

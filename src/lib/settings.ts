@@ -35,6 +35,40 @@ export async function getSettings(): Promise<Settings> {
 export const methodsList = (s: Settings) =>
   s.delivery_methods.split(',').map((m) => m.trim()).filter(Boolean);
 
+export type DeliveryMethod = {
+  id: string | null;
+  name: string;
+  days: string | null;
+  description: string | null;
+  per_kg: number;
+  min_cost: number;
+};
+
+/**
+ * Виды доставки для клиента: активные тарифы из админки.
+ * Пока тарифов нет, берётся старый текстовый список из настроек.
+ */
+export async function getDeliveryMethods(settings?: Settings): Promise<DeliveryMethod[]> {
+  const { data } = await db()
+    .from('delivery_tariffs')
+    .select('id,name,days,description,per_kg,min_cost')
+    .eq('active', true)
+    .order('sort')
+    .order('name');
+  if (data && data.length > 0) {
+    return data.map((t) => ({
+      id: t.id,
+      name: t.name,
+      days: t.days ?? null,
+      description: t.description ?? null,
+      per_kg: Number(t.per_kg),
+      min_cost: Number(t.min_cost),
+    }));
+  }
+  const s = settings ?? (await getSettings());
+  return methodsList(s).map((name) => ({ id: null, name, days: null, description: null, per_kg: 0, min_cost: 0 }));
+}
+
 /** Подставляет код клиента; возвращает адрес и подсказку (часть после пустой строки). */
 export function renderWarehouse(s: Settings, code: string) {
   const text = s.warehouse_address.split('{CODE}').join(code);

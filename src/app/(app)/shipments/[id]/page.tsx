@@ -13,6 +13,10 @@ export default async function ShipmentPage({ params, searchParams }: { params: {
   const { data: s } = await db().from('shipments').select('*').eq('id', params.id).eq('user_id', u.id).maybeSingle();
   if (!s) notFound();
   const { data: parcels } = await db().from('parcels').select('id,no,title,weight_kg,photo_urls').eq('shipment_id', s.id).eq('user_id', u.id);
+  // Подробный чек: услуги, надбавки и скидки, сохранённые при расчёте
+  const { data: lines } = await db().from('shipment_lines').select('kind,name,amount,note').eq('shipment_id', s.id).order('created_at');
+  const asked: string[] = s.requested_services ?? [];
+  const { data: askedSvcs } = asked.length > 0 && s.status === 'requested' ? await db().from('extra_services').select('name').in('id', asked) : { data: [] as { name: string }[] };
   const st = SHIPMENT_STATUS[s.status];
   const steps = SHIPMENT_FLOW.map((k) => ({ key: k, label: SHIPMENT_STATUS[k].label }));
 
@@ -28,6 +32,13 @@ export default async function ShipmentPage({ params, searchParams }: { params: {
         {s.delivery_rub != null && Number(s.delivery_rub) > 0 && <KV k="Доставка">{money(s.delivery_rub)}</KV>}
         {s.insurance_rub != null && Number(s.insurance_rub) > 0 && <KV k="Страховка">{money(s.insurance_rub)}</KV>}
         {s.commission_rub != null && Number(s.commission_rub) > 0 && <KV k="Комиссия">{money(s.commission_rub)}</KV>}
+        {(lines ?? []).map((l, i) => (
+          <KV key={i} k={l.name}>
+            {Number(l.amount) < 0 ? '−' : '+'}{money(Math.abs(Number(l.amount)))}
+            {l.note ? <span className="muted small"> · {l.note}</span> : null}
+          </KV>
+        ))}
+        {(askedSvcs ?? []).length > 0 && <KV k="Выбранные услуги">{(askedSvcs ?? []).map((x) => x.name).join(', ')}</KV>}
         <KV k="Итого">{s.cost_rub != null ? <b>{money(s.cost_rub)}</b> : 'рассчитывается'}</KV>
         {s.track && (
           <div className="kv">

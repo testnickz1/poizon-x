@@ -26,7 +26,7 @@
 | `SESSION_SECRET` | `openssl rand -hex 32` |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` | из BotFather |
 | `TELEGRAM_WEBHOOK_SECRET` | любая случайная строка |
-| `TELEGRAM_STAFF_CHAT_ID` | чат менеджеров (опционально) |
+| `TELEGRAM_STAFF_CHAT_ID` | ID чата менеджеров, можно несколько через запятую (узнать ID: написать боту `/id`, в группе тоже). Пусто — уведомления с кнопкой-ссылкой на заказ получат менеджеры и админы с привязанным Telegram |
 | `NEXT_PUBLIC_APP_URL` | `https://<project>.vercel.app` |
 | `NEXT_PUBLIC_BRAND_NAME` | название бренда (по умолчанию `POIZON X`) |
 | `NEXT_PUBLIC_CLIENT_PREFIX` | префикс личного номера (`PX` → `PX-100001`) |
