@@ -152,7 +152,7 @@ export default function AuthForm({ brand, prefix, manager, initialRef }: { brand
           <p className="small muted">
             Забыли пароль?{' '}
             <a href={manager} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>
-              Напишите менеджеру
+              Напишите в поддержку
             </a>
           </p>
         )}

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { tgApi } from '@/lib/telegram';
-import { APP_URL, BRAND, CHANNEL, MANAGER, SUPPORT_CHAT } from '@/lib/config';
+import { APP_URL, BRAND, CHANNEL } from '@/lib/config';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,11 +9,7 @@ type Update = { message?: { chat: { id: number; type: string }; text?: string } 
 const tgLink = (v: string) => (v.startsWith('http') ? v : `https://t.me/${v.replace(/^@/, '')}`);
 
 function extraButtons() {
-  const row: { text: string; url: string }[] = [];
-  if (MANAGER) row.push({ text: '💬 Менеджер', url: tgLink(MANAGER) });
-  if (SUPPORT_CHAT) row.push({ text: '🛟 Поддержка', url: tgLink(SUPPORT_CHAT) });
-  if (CHANNEL) row.push({ text: '📣 Канал', url: tgLink(CHANNEL) });
-  return row.length ? [row] : [];
+  return CHANNEL ? [[{ text: '📣 Канал', url: tgLink(CHANNEL) }]] : [];
 }
 
 const WELCOME =
@@ -59,7 +55,7 @@ export async function POST(req: Request) {
       if (isStart) {
         const res = await tgApi('sendPhoto', {
           chat_id: msg.chat.id,
-          photo: `${APP_URL}/logo.jpg`,
+          photo: `${APP_URL}/hello.jpg`,
           caption: WELCOME,
           parse_mode: 'HTML',
           reply_markup,

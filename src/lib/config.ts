@@ -2,9 +2,10 @@
 export const BRAND = process.env.NEXT_PUBLIC_BRAND_NAME || 'POIZON X';
 export const PREFIX = process.env.NEXT_PUBLIC_CLIENT_PREFIX || 'PX';
 export const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/$/, '');
-export const SUPPORT_CHAT = process.env.NEXT_PUBLIC_SUPPORT_CHAT || '';
 export const CHANNEL = process.env.NEXT_PUBLIC_CHANNEL || '';
 export const MANAGER = process.env.NEXT_PUBLIC_MANAGER || '';
+/** Кнопка «Поддержка» — это и есть менеджер (одна ссылка NEXT_PUBLIC_MANAGER). */
+export const SUPPORT_LINK = MANAGER;
 export const BOT_USERNAME = process.env.TELEGRAM_BOT_USERNAME || '';
 
 export const clientCode = (no: number | string) => `${PREFIX}-${no}`;

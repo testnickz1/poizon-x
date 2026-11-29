@@ -30,7 +30,8 @@
 | `NEXT_PUBLIC_APP_URL` | `https://<project>.vercel.app` |
 | `NEXT_PUBLIC_BRAND_NAME` | название бренда (по умолчанию `POIZON X`) |
 | `NEXT_PUBLIC_CLIENT_PREFIX` | префикс личного номера (`PX` → `PX-100001`) |
-| `NEXT_PUBLIC_SUPPORT_CHAT`, `NEXT_PUBLIC_CHANNEL`, `NEXT_PUBLIC_MANAGER` | ссылки `https://t.me/...` |
+| `NEXT_PUBLIC_MANAGER` | ссылка `https://t.me/...` на менеджера: кнопка «Поддержка» (она же «Написать менеджеру») |
+| `NEXT_PUBLIC_CHANNEL` | ссылка `https://t.me/...` на канал |
 
 ## 4. GitHub
 

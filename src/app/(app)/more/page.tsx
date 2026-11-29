@@ -1,7 +1,7 @@
 import Link from 'next/link';
-import { MapPin, Warehouse, Wallet, Gift, Bell, Send, MessageCircle, Megaphone, UserRound, ChevronRight, Shield, LogOut, Calculator } from 'lucide-react';
+import { MapPin, Warehouse, Wallet, Gift, Bell, Send, MessageCircle, Megaphone, ChevronRight, Shield, LogOut, Calculator } from 'lucide-react';
 import { requireUser } from '@/lib/auth';
-import { clientCode, SUPPORT_CHAT, CHANNEL, MANAGER } from '@/lib/config';
+import { clientCode, SUPPORT_LINK, CHANNEL } from '@/lib/config';
 import { money } from '@/lib/format';
 import { tierOf } from '@/lib/loyalty';
 import { toggleNotify } from '../actions';
@@ -48,12 +48,11 @@ export default async function MorePage() {
         </div>
       </div>
 
-      {(MANAGER || SUPPORT_CHAT || CHANNEL) && (
+      {(SUPPORT_LINK || CHANNEL) && (
         <>
           <h3 className="muted">Помощь</h3>
           <div className="card menu">
-            {MANAGER && <a href={MANAGER} target="_blank" rel="noreferrer"><UserRound size={20} /><span className="grow">Написать менеджеру</span><ChevronRight size={18} /></a>}
-            {SUPPORT_CHAT && <a href={SUPPORT_CHAT} target="_blank" rel="noreferrer"><MessageCircle size={20} /><span className="grow">Наш чат</span><ChevronRight size={18} /></a>}
+            {SUPPORT_LINK && <a href={SUPPORT_LINK} target="_blank" rel="noreferrer"><MessageCircle size={20} /><span className="grow">Поддержка</span><ChevronRight size={18} /></a>}
             {CHANNEL && <a href={CHANNEL} target="_blank" rel="noreferrer"><Megaphone size={20} /><span className="grow">Наш канал</span><ChevronRight size={18} /></a>}
           </div>
         </>

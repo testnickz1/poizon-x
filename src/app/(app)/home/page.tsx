@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { ShoppingBag, Send, Calculator, MessageCircle, Megaphone, Wallet, MapPin, Inbox } from 'lucide-react';
 import { requireUser } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { clientCode, SUPPORT_CHAT, CHANNEL } from '@/lib/config';
+import { clientCode, SUPPORT_LINK, CHANNEL } from '@/lib/config';
 import { money, ORDER_STATUS, SHIPMENT_STATUS, ACTIVE_ORDER_STATUSES, ACTIVE_SHIPMENT_STATUSES, kg } from '@/lib/format';
 import { tierOf } from '@/lib/loyalty';
 import Copy from '@/components/Copy';
@@ -116,11 +116,11 @@ export default async function HomePage() {
         </Link>
       </div>
 
-      {(SUPPORT_CHAT || CHANNEL) && (
+      {(SUPPORT_LINK || CHANNEL) && (
         <div className="counters">
-          {SUPPORT_CHAT && (
-            <a href={SUPPORT_CHAT} target="_blank" rel="noreferrer" className="card row">
-              <MessageCircle size={20} color="var(--accent)" /> <b>Наш чат</b>
+          {SUPPORT_LINK && (
+            <a href={SUPPORT_LINK} target="_blank" rel="noreferrer" className="card row">
+              <MessageCircle size={20} color="var(--accent)" /> <b>Поддержка</b>
             </a>
           )}
           {CHANNEL && (

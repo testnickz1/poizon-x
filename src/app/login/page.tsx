@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { getUser } from '@/lib/auth';
-import { BRAND, PREFIX, MANAGER } from '@/lib/config';
+import { BRAND, PREFIX, SUPPORT_LINK } from '@/lib/config';
 import AuthForm from './AuthForm';
 import StickerBackground from '@/components/StickerBackground';
 
@@ -12,7 +12,7 @@ export default async function LoginPage({ searchParams }: { searchParams: { ref?
   return (
     <>
       <StickerBackground />
-      <AuthForm brand={BRAND} prefix={PREFIX} manager={MANAGER} initialRef={searchParams.ref ?? ''} />
+      <AuthForm brand={BRAND} prefix={PREFIX} manager={SUPPORT_LINK} initialRef={searchParams.ref ?? ''} />
     </>
   );
 }

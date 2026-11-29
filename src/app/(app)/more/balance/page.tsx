@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { requireUser } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { getSettings } from '@/lib/settings';
-import { MANAGER } from '@/lib/config';
+import { SUPPORT_LINK } from '@/lib/config';
 import { money, dateRu, TX_KIND, TOPUP_METHODS } from '@/lib/format';
 import { createTopup } from '../../actions';
 import Submit from '@/components/Submit';
@@ -37,8 +37,8 @@ export default async function BalancePage({ searchParams }: { searchParams: { er
         </label>
         <label className="field"><span>Комментарий</span><input type="text" name="comment" /></label>
         <Submit>Отправить заявку</Submit>
-        {MANAGER && (
-          <a href={MANAGER} target="_blank" rel="noreferrer" className="btn block">Написать менеджеру</a>
+        {SUPPORT_LINK && (
+          <a href={SUPPORT_LINK} target="_blank" rel="noreferrer" className="btn block">Написать в поддержку</a>
         )}
         <p className="small muted pre">{s.topup_instructions}</p>
       </form>
