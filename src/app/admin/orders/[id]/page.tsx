@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { requireStaff } from '@/lib/auth';
 import { notFound } from 'next/navigation';
 import { db, User } from '@/lib/db';
 import { getSettings } from '@/lib/settings';
@@ -9,6 +10,7 @@ import Submit from '@/components/Submit';
 import { Badge, Flash, KV, Photos, Title } from '@/components/ui';
 
 export default async function AdminOrder({ params, searchParams }: { params: { id: string }; searchParams: { error?: string; ok?: string } }) {
+  await requireStaff();
   const { data: o } = await db().from('orders').select('*').eq('id', params.id).maybeSingle();
   if (!o) notFound();
   const [{ data: user }, s, { data: parcel }] = await Promise.all([

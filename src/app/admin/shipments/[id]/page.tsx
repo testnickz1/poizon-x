@@ -3,15 +3,19 @@ import { notFound } from 'next/navigation';
 import { db, User } from '@/lib/db';
 import { SHIPMENT_STATUS, dateRu, kg, money } from '@/lib/format';
 import { clientCode } from '@/lib/config';
+import { requireStaff } from '@/lib/auth';
 import { calcShipment, setShipmentStatus } from '../../actions';
 import Submit from '@/components/Submit';
 import ShipmentCalc from '@/components/ShipmentCalc';
 import { getSettings } from '@/lib/settings';
 import type { Rule } from '@/lib/commission';
 import type { ExtraService, Line, SurchargeRule } from '@/lib/extras';
+import { loadUsablePerks } from '@/lib/cases';
+import { isPerkLine, PERK_LABEL } from '@/lib/perks';
 import { Badge, Flash, KV, Photos, Title } from '@/components/ui';
 
 export default async function AdminShipment({ params, searchParams }: { params: { id: string }; searchParams: { error?: string; ok?: string } }) {
+  await requireStaff();
   const { data: s } = await db().from('shipments').select('*').eq('id', params.id).maybeSingle();
   if (!s) notFound();
   const [{ data: user }, { data: parcels }, { data: rulesData }, settings, { data: tariffsData }, { data: servicesData }, { data: surchargesData }, { data: linesData }] = await Promise.all([
@@ -49,6 +53,9 @@ export default async function AdminShipment({ params, searchParams }: { params: 
   }));
   const savedLines: Line[] = (linesData ?? []).map((l) => ({ kind: l.kind, ref_id: l.ref_id ?? null, name: l.name, amount: Number(l.amount), note: l.note ?? null }));
   const requestedNames = services.filter((x) => (s.requested_services ?? []).includes(x.id)).map((x) => x.name);
+  // Призы клиента из кейсов: применяются к расчёту автоматически (строки призов в форме не редактируются)
+  const perks = await loadUsablePerks(s.user_id, s.id);
+  const calcLines = savedLines.filter((l) => !isPerkLine(l));
   // Тариф доставки по способу, который выбрал клиент (совпадение названия)
   const tariffRow = (tariffsData ?? []).find((t) => t.name.trim() === (s.method ?? '').trim());
   const tariff = tariffRow ? { name: tariffRow.name, per_kg: Number(tariffRow.per_kg), min_cost: Number(tariffRow.min_cost) } : null;
@@ -89,6 +96,11 @@ export default async function AdminShipment({ params, searchParams }: { params: 
           <KV k="Баланс клиента">{money(u.balance)}</KV>
           <KV k="Способ">{s.method || '—'}</KV>
           {requestedNames.length > 0 && <KV k="Услуги, выбранные клиентом">{requestedNames.join(', ')}</KV>}
+          {perks.length > 0 && (
+            <KV k="🎁 Призы клиента">
+              {perks.map((p) => `${PERK_LABEL[p.kind]}${p.kind === 'free_delivery' && p.params?.max_kg ? ` (до ${p.params.max_kg} кг)` : ''}`).join(', ')} · применятся при расчёте
+            </KV>
+          )}
           <KV k="Создано">{dateRu(s.created_at)}</KV>
           <KV k="Вес (клиентский итог)">{kg(total)}</KV>
           <KV k="Вес после упаковки">{s.weight_kg != null ? kg(s.weight_kg) : '—'}</KV>
@@ -131,7 +143,9 @@ export default async function AdminShipment({ params, searchParams }: { params: 
           services={services}
           surcharges={surcharges}
           requestedServiceIds={s.requested_services ?? []}
-          initialLines={savedLines}
+          initialLines={calcLines}
+          perks={perks}
+          hasSavedCalc={s.status === 'priced'}
           initial={{
             delivery: s.delivery_rub != null ? Number(s.delivery_rub) : null,
             insurance: s.insurance_rub != null ? Number(s.insurance_rub) : null,

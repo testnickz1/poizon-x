@@ -317,6 +317,20 @@ insert into settings (key, value) values
   ('referral_months', '0'::jsonb)
 on conflict (key) do nothing;
 
+-- Лимит скидки для менеджеров (в % от суммы расчёта; для админов не действует)
+insert into settings (key, value) values ('manager_max_discount_pct', '10'::jsonb) on conflict (key) do nothing;
+
+-- Один раз: заказы, уже приехавшие на склад к моменту введения кешбэка, не получают его задним числом,
+-- а их сумма засчитывается в уровень клиента.
+do $$
+begin
+  if not exists (select 1 from settings where key = 'loyalty_backfilled') then
+    update orders set cashback_paid = true where status = 'at_warehouse';
+    update users u set spent_rub = coalesce((select sum(o.total_rub) from orders o where o.user_id = u.id and o.status = 'at_warehouse'), 0);
+    insert into settings (key, value) values ('loyalty_backfilled', 'true'::jsonb);
+  end if;
+end $$;
+
 -- Стартовые уровни, только если таблица пуста
 insert into loyalty_tiers (name, from_rub, pct, sort)
 select v.name, v.from_rub, v.pct, v.sort
@@ -329,7 +343,427 @@ from (values
 ) as v(name, from_rub, pct, sort)
 where not exists (select 1 from loyalty_tiers);
 
+-- ===== Надёжные начисления и расчёт: каждая операция выполняется ОДНОЙ транзакцией =====
+
+-- Заказ приехал на склад: кешбэк по уровню (от стоимости товара), рост суммы выкупа, рефералы.
+-- Учитывается один раз (orders.cashback_paid) и только если за заказ реально заплатили.
+-- Любая ошибка откатывает всё целиком, включая флаг: операцию можно безопасно повторить.
+create or replace function award_order(p_order uuid, p_by uuid)
+returns jsonb
+language plpgsql
+as $$
+declare
+  paid numeric;
+  o record;
+  u record;
+  cb_pct numeric := 0;
+  tier_before text;
+  tier_after text;
+  spent_new numeric;
+  cashback numeric := 0;
+  ref_bonus numeric := 0;
+  ref_pct numeric := 0;
+  ref_months numeric := 0;
+  friend_bonus numeric := 0;
+  referrer_amount numeric := 0;
+  goods numeric;
+begin
+  select coalesce(-sum(t.amount), 0) into paid
+    from transactions t where t.ref_id = p_order and t.kind in ('order', 'refund');
+
+  update orders set cashback_paid = true
+   where id = p_order and cashback_paid = false and status = 'at_warehouse' and total_rub > 0 and paid > 0
+  returning id, no, user_id, total_rub into o;
+  if not found then
+    return jsonb_build_object('skipped', true);
+  end if;
+
+  goods := round(o.total_rub, 2);
+  select * into u from users where id = o.user_id for update;
+
+  -- Уровень на момент прихода заказа; если подходящего нет — 0%
+  select name, loyalty_tiers.pct into tier_before, cb_pct
+    from loyalty_tiers where active and from_rub <= u.spent_rub order by from_rub desc limit 1;
+  cb_pct := coalesce(cb_pct, 0);
+
+  cashback := round(goods * cb_pct / 100, 2);
+  if cashback > 0 then
+    perform apply_tx(u.id, cashback, 'cashback', format('Кешбэк %s%% за заказ #%s', cb_pct, o.no), o.id, p_by);
+  end if;
+
+  update users set spent_rub = spent_rub + goods where id = u.id returning spent_rub into spent_new;
+  select name into tier_after from loyalty_tiers where active and from_rub <= spent_new order by from_rub desc limit 1;
+
+  if u.referred_by is not null then
+    select coalesce((value #>> '{}')::numeric, 0) into ref_bonus from settings where key = 'referral_bonus';
+    select coalesce((value #>> '{}')::numeric, 0) into ref_pct from settings where key = 'referral_percent';
+    select coalesce((value #>> '{}')::numeric, 0) into ref_months from settings where key = 'referral_months';
+    ref_bonus := coalesce(ref_bonus, 0);
+    ref_pct := coalesce(ref_pct, 0);
+    ref_months := coalesce(ref_months, 0);
+
+    -- Приветственный бонус другу: один раз
+    if not u.referral_bonus_paid and ref_bonus > 0 then
+      update users set referral_bonus_paid = true where id = u.id and referral_bonus_paid = false;
+      if found then
+        perform apply_tx(u.id, ref_bonus, 'referral', 'Приветственный бонус по приглашению', o.id, p_by);
+        friend_bonus := ref_bonus;
+      end if;
+    end if;
+
+    -- Процент пригласившему с каждого заказа друга, пока не истёк срок (0 месяцев — без ограничения)
+    referrer_amount := round(goods * ref_pct / 100, 2);
+    if ref_pct > 0 and referrer_amount > 0
+       and (ref_months = 0 or now() - u.created_at <= ref_months * interval '30.44 days') then
+      perform apply_tx(u.referred_by, referrer_amount, 'referral',
+                       format('Процент %s%% с заказа #%s вашего друга', ref_pct, o.no), o.id, p_by);
+    else
+      referrer_amount := 0;
+    end if;
+  end if;
+
+  return jsonb_build_object(
+    'skipped', false, 'no', o.no, 'user_id', o.user_id, 'referred_by', u.referred_by, 'goods', goods,
+    'pct', cb_pct, 'cashback', cashback, 'tier_before', tier_before, 'tier_after', tier_after,
+    'friend_bonus', friend_bonus, 'referrer_amount', referrer_amount
+  );
+end;
+$$;
+
+-- Сохранение расчёта отправления: итог и строки чека в одной транзакции (нет рассинхрона цены и чека)
+create or replace function save_shipment_calc(p_id uuid, p_fields jsonb, p_lines jsonb, p_staff uuid)
+returns jsonb
+language plpgsql
+as $$
+declare
+  s record;
+  perk_ids jsonb := coalesce(p_fields->'perks', '[]'::jsonb);
+  n int;
+begin
+  update shipments set
+    weight_kg = (p_fields->>'weight')::numeric,
+    delivery_rub = (p_fields->>'delivery')::numeric,
+    insurance_rub = (p_fields->>'insurance')::numeric,
+    commission_rub = (p_fields->>'commission')::numeric,
+    extras_rub = (p_fields->>'extras')::numeric,
+    category = nullif(p_fields->>'category', ''),
+    commission_rule_id = nullif(p_fields->>'rule_id', '')::uuid,
+    cost_rub = (p_fields->>'cost')::numeric,
+    status = 'priced',
+    priced_by = p_staff,
+    priced_at = now(),
+    updated_at = now()
+  where id = p_id and status in ('requested', 'priced')
+  returning id, no, user_id into s;
+  if not found then
+    return null;
+  end if;
+
+  delete from shipment_lines where shipment_id = p_id;
+  insert into shipment_lines (shipment_id, kind, ref_id, name, amount, note, created_by)
+  select p_id, x.kind, x.ref_id, x.name, x.amount, x.note, p_staff
+    from jsonb_to_recordset(coalesce(p_lines, '[]'::jsonb)) as x(kind text, ref_id uuid, name text, amount numeric, note text);
+
+  -- Призы из кейсов: прежние призы этого отправления освобождаем, применённые сейчас закрепляем (в той же транзакции).
+  -- Если приз успели израсходовать или он сгорел — расчёт откатывается целиком и его можно безопасно повторить.
+  if to_regclass('user_perks') is not null then
+    update user_perks set status = 'available', shipment_id = null, used_at = null
+     where shipment_id = p_id and status = 'used'
+       and id not in (select (jsonb_array_elements_text(perk_ids))::uuid);
+    if jsonb_array_length(perk_ids) > 0 then
+      update user_perks set status = 'used', shipment_id = p_id, used_at = coalesce(used_at, now())
+       where id in (select (jsonb_array_elements_text(perk_ids))::uuid)
+         and user_id = s.user_id
+         and ((status = 'available' and expires_at > now()) or (status = 'used' and shipment_id = p_id));
+      get diagnostics n = row_count;
+      if n <> jsonb_array_length(perk_ids) then
+        raise exception 'PERK_UNAVAILABLE';
+      end if;
+    end if;
+  end if;
+
+  return jsonb_build_object('id', s.id, 'no', s.no, 'user_id', s.user_id);
+end;
+$$;
+
+-- Отправление получено: вес прибавляется к накопленному ровно один раз и атомарно
+create or replace function count_shipment_weight(p_shipment uuid)
+returns void
+language plpgsql
+as $$
+declare
+  s record;
+begin
+  update shipments set cashback_paid = true  -- метка «вес учтён» (название колонки историческое)
+   where id = p_shipment and cashback_paid = false
+  returning user_id, weight_kg into s;
+  if found and coalesce(s.weight_kg, 0) > 0 then
+    update users set shipped_kg = shipped_kg + s.weight_kg where id = s.user_id;
+  end if;
+end;
+$$;
+
+revoke execute on function award_order(uuid, uuid) from public, anon, authenticated;
+revoke execute on function save_shipment_calc(uuid, jsonb, jsonb, uuid) from public, anon, authenticated;
+revoke execute on function count_shipment_weight(uuid) from public, anon, authenticated;
+grant execute on function award_order(uuid, uuid) to service_role;
+grant execute on function save_shipment_calc(uuid, jsonb, jsonb, uuid) to service_role;
+grant execute on function count_shipment_weight(uuid) to service_role;
+
+-- Индексы под реальные запросы и внешние ключи
+create index if not exists transactions_ref_idx on transactions(ref_id, kind);
+create index if not exists parcels_order_idx on parcels(order_id);
+create index if not exists users_referred_by_idx on users(referred_by);
+-- Два активных уровня с одним порогом недопустимы
+create unique index if not exists loyalty_tiers_from_uq on loyalty_tiers(from_rub) where active;
+
+-- Защитные ограничения (безопасно при повторном запуске)
+do $$ begin
+  alter table users add constraint users_no_self_referral check (referred_by is null or referred_by <> id);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table users add constraint users_spent_nonneg check (spent_rub >= 0);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table shipments add constraint shipments_cost_nonneg check (cost_rub is null or cost_rub >= 0);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table shipment_lines add constraint shipment_lines_sign
+    check ((kind = 'discount' and amount <= 0) or (kind = 'surcharge' and amount >= 0) or kind in ('service', 'adjustment'));
+exception when duplicate_object then null; end $$;
+
 -- Хранилище фото
 insert into storage.buckets (id, name, public)
 values ('photos', 'photos', true)
 on conflict (id) do nothing;
+
+-- ===== Кейсы с призами (Welcome Case и будущие): всё настраивается в админке =====
+
+-- Бонус из кейса зачисляется на основной баланс отдельным видом проводки
+alter table transactions drop constraint if exists transactions_kind_check;
+alter table transactions add constraint transactions_kind_check
+  check (kind in ('topup','order','shipment','cashback','referral','refund','adjust','bonus'));
+
+-- Кейс: тип, условие выдачи (grant_on), срок жизни призов-льгот
+create table if not exists reward_cases (
+  id uuid primary key default gen_random_uuid(),
+  code text unique not null,
+  name text not null,
+  description text,
+  grant_on text not null default 'manual'
+    check (grant_on in ('register','first_order','orders_count','referral','event','manual')),
+  perk_days int not null default 30 check (perk_days between 1 and 3650),
+  one_per_telegram boolean not null default false,   -- один открытый кейс на один Telegram (защита от мультиаккаунтов)
+  active boolean not null default true,
+  sort int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+-- Приз: вес задаёт вероятность (шанс = вес / сумма весов активных призов)
+create table if not exists reward_prizes (
+  id uuid primary key default gen_random_uuid(),
+  case_id uuid not null references reward_cases(id) on delete cascade,
+  name text not null,
+  kind text not null check (kind in ('money','free_processing','free_delivery','free_insurance','gift')),
+  amount numeric(12,2) not null default 0 check (amount >= 0),   -- для kind = money
+  params jsonb not null default '{}'::jsonb,                       -- free_delivery: {"methods":["авто"],"max_kg":5}
+  weight numeric(8,3) not null default 0 check (weight >= 0),
+  active boolean not null default true,
+  sort int not null default 0,
+  created_at timestamptz not null default now()
+);
+
+-- Выданные кейсы (один и тот же источник не выдаёт кейс дважды)
+create table if not exists case_grants (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  case_id uuid not null references reward_cases(id) on delete cascade,
+  source_key text not null,
+  status text not null default 'granted' check (status in ('granted','opened')),
+  granted_by uuid references users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  opened_at timestamptz,
+  unique (user_id, case_id, source_key)
+);
+
+-- История открытий: снимок приза и вероятности на момент открытия. Один кейс открывается один раз (grant_id unique).
+create table if not exists case_openings (
+  id uuid primary key default gen_random_uuid(),
+  grant_id uuid not null unique references case_grants(id) on delete cascade,
+  user_id uuid not null references users(id) on delete cascade,
+  case_id uuid not null references reward_cases(id) on delete cascade,
+  prize_id uuid references reward_prizes(id) on delete set null,
+  prize_name text not null,
+  prize_kind text not null,
+  prize_amount numeric(12,2) not null default 0,
+  prize_params jsonb,
+  chance_pct numeric(7,3) not null,
+  telegram_id bigint,
+  created_at timestamptz not null default now()
+);
+
+-- Призы-льготы пользователя (бесплатная обработка, доставка, страховка, подарок): действуют до expires_at, на одно отправление
+create table if not exists user_perks (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  opening_id uuid references case_openings(id) on delete set null,
+  kind text not null check (kind in ('free_processing','free_delivery','free_insurance','gift')),
+  name text not null,
+  params jsonb not null default '{}'::jsonb,
+  status text not null default 'available' check (status in ('available','used')),
+  expires_at timestamptz not null,
+  shipment_id uuid references shipments(id) on delete set null,
+  used_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+alter table reward_cases enable row level security;
+alter table reward_prizes enable row level security;
+alter table case_grants enable row level security;
+alter table case_openings enable row level security;
+alter table user_perks enable row level security;
+grant all on reward_cases, reward_prizes, case_grants, case_openings, user_perks to service_role;
+
+create index if not exists reward_prizes_case_idx on reward_prizes(case_id);
+create index if not exists case_grants_user_idx on case_grants(user_id, status);
+create index if not exists case_openings_user_idx on case_openings(user_id, created_at desc);
+create index if not exists case_openings_tg_idx on case_openings(case_id, telegram_id);
+create index if not exists user_perks_user_idx on user_perks(user_id, status);
+create index if not exists user_perks_shipment_idx on user_perks(shipment_id);
+
+-- Выдать кейс (повторный вызов с тем же источником ничего не делает). Возвращает id выдачи или null.
+create or replace function grant_case(p_user uuid, p_code text, p_source text, p_by uuid)
+returns uuid
+language plpgsql
+as $$
+declare
+  c record;
+  gid uuid;
+begin
+  select id, active into c from reward_cases where code = p_code;
+  if not found or not c.active then
+    return null;
+  end if;
+  insert into case_grants (user_id, case_id, source_key, granted_by)
+  values (p_user, c.id, p_source, p_by)
+  on conflict (user_id, case_id, source_key) do nothing
+  returning id into gid;
+  return gid;
+end;
+$$;
+
+-- Открыть кейс ОДНОЙ транзакцией: приз выбирает сервер, награда начисляется один раз, второй раз открыть нельзя.
+-- Случайное число берётся из gen_random_uuid() (криптостойкий источник).
+create or replace function open_case(p_grant uuid, p_user uuid, p_require_tg boolean)
+returns jsonb
+language plpgsql
+as $$
+declare
+  g record;
+  cs record;
+  u record;
+  total numeric;
+  r numeric;
+  acc numeric := 0;
+  pr record;
+  chosen reward_prizes%rowtype;
+  picked boolean := false;
+  manual boolean;
+  opening uuid;
+  chance numeric;
+begin
+  select * into g from case_grants where id = p_grant and user_id = p_user for update;
+  if not found then return jsonb_build_object('error', 'not_found'); end if;
+  if g.status <> 'granted' then return jsonb_build_object('error', 'already_opened'); end if;
+
+  select * into cs from reward_cases where id = g.case_id;
+  if not cs.active then return jsonb_build_object('error', 'case_disabled'); end if;
+
+  select * into u from users where id = p_user for update;
+  -- Кейс, который выдал админ вручную (source_key manual:…), открывается всегда и сколько угодно раз (по одному разу на каждую выдачу):
+  -- проверки Telegram защищают только от мультиаккаунтов при регистрации
+  manual := g.source_key like 'manual:%';
+  if p_require_tg and not manual and u.telegram_id is null then return jsonb_build_object('error', 'need_telegram'); end if;
+
+  if cs.one_per_telegram and not manual and u.telegram_id is not null then
+    perform pg_advisory_xact_lock(hashtext('case:' || cs.id::text || ':' || u.telegram_id::text));
+    if exists (
+      select 1 from case_openings o join case_grants gg on gg.id = o.grant_id
+       where o.case_id = cs.id and o.telegram_id = u.telegram_id and gg.source_key not like 'manual:%'
+    ) then
+      return jsonb_build_object('error', 'telegram_used');
+    end if;
+  end if;
+
+  select coalesce(sum(weight), 0) into total from reward_prizes where case_id = cs.id and active and weight > 0;
+  if total <= 0 then return jsonb_build_object('error', 'no_prizes'); end if;
+
+  r := ((('x' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 12))::bit(48)::bigint)::numeric / 281474976710656) * total;
+  for pr in select * from reward_prizes where case_id = cs.id and active and weight > 0 order by sort, id loop
+    acc := acc + pr.weight;
+    if r < acc then
+      chosen := pr;
+      picked := true;
+      exit;
+    end if;
+  end loop;
+  if not picked then
+    select * into chosen from reward_prizes where case_id = cs.id and active and weight > 0 order by sort desc, id desc limit 1;
+  end if;
+
+  chance := round(chosen.weight / total * 100, 3);
+  insert into case_openings (grant_id, user_id, case_id, prize_id, prize_name, prize_kind, prize_amount, prize_params, chance_pct, telegram_id)
+  values (g.id, p_user, cs.id, chosen.id, chosen.name, chosen.kind, chosen.amount, chosen.params, chance, u.telegram_id)
+  returning id into opening;
+  update case_grants set status = 'opened', opened_at = now() where id = g.id;
+
+  if chosen.kind = 'money' then
+    perform apply_tx(p_user, chosen.amount, 'bonus', format('%s: +%s ₽', cs.name, chosen.amount), opening, null);
+  else
+    insert into user_perks (user_id, opening_id, kind, name, params, expires_at)
+    values (p_user, opening, chosen.kind, chosen.name, chosen.params, now() + make_interval(days => cs.perk_days));
+  end if;
+
+  return jsonb_build_object(
+    'ok', true, 'opening_id', opening, 'prize_id', chosen.id, 'name', chosen.name, 'kind', chosen.kind,
+    'amount', chosen.amount, 'chance', chance, 'perk_days', cs.perk_days
+  );
+end;
+$$;
+
+revoke execute on function grant_case(uuid, text, text, uuid) from public, anon, authenticated;
+revoke execute on function open_case(uuid, uuid, boolean) from public, anon, authenticated;
+grant execute on function grant_case(uuid, text, text, uuid) to service_role;
+grant execute on function open_case(uuid, uuid, boolean) to service_role;
+
+-- Режим выдачи: off — никому, admins — только админам (проверка дизайна), all — всем новым пользователям при регистрации
+insert into settings (key, value) values
+  ('cases_mode', to_jsonb('admins'::text)),
+  ('cases_require_telegram', 'true'::jsonb)
+on conflict (key) do nothing;
+
+-- Welcome Case и его призы (вероятности = веса, сумма 100)
+insert into reward_cases (code, name, description, grant_on, perk_days, one_per_telegram, sort)
+values ('welcome', 'Welcome Case', 'Подарок за регистрацию в POIZON X', 'register', 30, true, 10)
+on conflict (code) do nothing;
+
+insert into reward_prizes (case_id, name, kind, amount, params, weight, sort)
+select c.id, v.name, v.kind, v.amount, v.params::jsonb, v.weight, v.sort
+from reward_cases c,
+  (values
+    ('100 ₽ на баланс',  'money', 100::numeric,  '{}',                                22::numeric, 10),
+    ('200 ₽ на баланс',  'money', 200::numeric,  '{}',                                18::numeric, 20),
+    ('300 ₽ на баланс',  'money', 300::numeric,  '{}',                                15::numeric, 30),
+    ('500 ₽ на баланс',  'money', 500::numeric,  '{}',                                10::numeric, 40),
+    ('700 ₽ на баланс',  'money', 700::numeric,  '{}',                                 5::numeric, 50),
+    ('1 000 ₽ на баланс','money', 1000::numeric, '{}',                                 2::numeric, 60),
+    ('Подарок к посылке', 'gift', 0::numeric,    '{}',                                10::numeric, 70),
+    ('Бесплатная обработка заказа', 'free_processing', 0::numeric, '{}',               7::numeric, 80),
+    ('Бесплатная обычная доставка', 'free_delivery', 0::numeric, '{"methods":["авто"],"max_kg":5}', 5::numeric, 90),
+    ('Бесплатная авиадоставка',     'free_delivery', 0::numeric, '{"methods":["авиа"],"max_kg":2}', 3::numeric, 100),
+    ('Бесплатная страховка', 'free_insurance', 0::numeric, '{}',                       3::numeric, 110)
+  ) as v(name, kind, amount, params, weight, sort)
+where c.code = 'welcome' and not exists (select 1 from reward_prizes p where p.case_id = c.id);
+
+-- Пока идёт проверка дизайна: кейс получают только админы (один раз)
+select grant_case(id, 'welcome', 'welcome', null) from users where role = 'admin';

@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { db, User } from '@/lib/db';
-import { getUser } from '@/lib/auth';
+import { getUser, requireStaff } from '@/lib/auth';
 import { clientCode } from '@/lib/config';
 import { ORDER_STATUS, SHIPMENT_STATUS, ROLE_LABEL, TX_KIND, dateRu, dateTimeRu, kg, money } from '@/lib/format';
 import { tierOf, loadTiers } from '@/lib/loyalty';
@@ -10,6 +10,7 @@ import Submit from '@/components/Submit';
 import { Badge, Flash, KV, Title } from '@/components/ui';
 
 export default async function AdminUser({ params, searchParams }: { params: { id: string }; searchParams: { error?: string; ok?: string } }) {
+  await requireStaff();
   const me = await getUser();
   const { data } = await db().from('users').select('*').eq('id', params.id).maybeSingle();
   if (!data) notFound();
@@ -41,15 +42,19 @@ export default async function AdminUser({ params, searchParams }: { params: { id
         </div>
 
         <div className="stack">
-          <form action={adjustBalance} className="card stack">
-            <h3>Изменить баланс</h3>
-            <input type="hidden" name="id" value={u.id} />
-            <div className="inline-form">
-              <label className="field"><span>Сумма (+ / −)</span><input type="number" step="0.01" name="amount" required /></label>
-              <label className="field"><span>Основание</span><input type="text" name="note" required /></label>
-            </div>
-            <Submit confirm="Изменить баланс клиента?">Применить</Submit>
-          </form>
+          {me?.role === 'admin' ? (
+            <form action={adjustBalance} className="card stack">
+              <h3>Изменить баланс</h3>
+              <input type="hidden" name="id" value={u.id} />
+              <div className="inline-form">
+                <label className="field"><span>Сумма (+ / −)</span><input type="number" step="0.01" name="amount" required /></label>
+                <label className="field"><span>Основание</span><input type="text" name="note" required /></label>
+              </div>
+              <Submit confirm="Изменить баланс клиента?">Применить</Submit>
+            </form>
+          ) : (
+            <div className="card small muted">Баланс вручную меняет только админ.</div>
+          )}
 
           {me?.role === 'admin' && (
             <form action={setRole} className="card inline-form">

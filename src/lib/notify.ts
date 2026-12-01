@@ -52,14 +52,18 @@ export async function notifyStaff(text: string, path?: string, label = 'Откр
     const groupUrl = BOT_USERNAME && code ? `https://t.me/${BOT_USERNAME}?startapp=${code}` : url;
     await Promise.all(
       targets.map(async (chat) => {
-        const isPrivate = /^\d+$/.test(chat); // личные чаты имеют положительный ID, группы — отрицательный
-        const reply_markup = url
-          ? { inline_keyboard: [[isPrivate ? { text: label, web_app: { url } } : { text: label, url: groupUrl }]] }
-          : undefined;
-        const res = await tgApi('sendMessage', { chat_id: chat, text, reply_markup });
-        // Если кнопку Mini App Telegram не принял, шлём то же сообщение с обычной ссылкой, чтобы менеджер не остался без уведомления
-        if (!res?.ok && reply_markup) {
-          await tgApi('sendMessage', { chat_id: chat, text: `${text}\n${url}` });
+        try {
+          const isPrivate = /^\d+$/.test(chat); // личные чаты имеют положительный ID, группы — отрицательный
+          const reply_markup = url
+            ? { inline_keyboard: [[isPrivate ? { text: label, web_app: { url } } : { text: label, url: groupUrl }]] }
+            : undefined;
+          const res = await tgApi('sendMessage', { chat_id: chat, text, reply_markup });
+          // Если кнопку Mini App Telegram не принял, шлём то же сообщение с обычной ссылкой, чтобы менеджер не остался без уведомления
+          if (!res?.ok && reply_markup) {
+            await tgApi('sendMessage', { chat_id: chat, text: `${text}\n${url}` });
+          }
+        } catch (e) {
+          console.error('notifyStaff failed for chat', chat, e); // сбой одного чата не мешает остальным
         }
       }),
     );

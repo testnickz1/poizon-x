@@ -3,14 +3,20 @@ import { db, User } from '@/lib/db';
 import { checkPassword } from '@/lib/auth';
 import { createSession } from '@/lib/session';
 import { verifyInitData } from '@/lib/telegram';
+import { clientIp, rateLimited, TOO_MANY } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
   const body = await req.json().catch(() => ({}));
-  const email = String(body.email ?? '').trim().toLowerCase();
-  const password = String(body.password ?? '');
+  const email = String(body.email ?? '').trim().toLowerCase().slice(0, 254);
+  const password = String(body.password ?? '').slice(0, 200);
   if (!email || !password) return NextResponse.json({ ok: false, error: 'Введите почту и пароль' }, { status: 400 });
+
+  // Защита от перебора паролей: ограничиваем и по IP, и по почте
+  if (rateLimited(`login:ip:${clientIp(req)}`, 30, 10 * 60_000) || rateLimited(`login:email:${email}`, 8, 10 * 60_000)) {
+    return NextResponse.json({ ok: false, error: TOO_MANY }, { status: 429 });
+  }
 
   const { data } = await db().from('users').select('*').eq('email', email).maybeSingle();
   const user = data as User | null;

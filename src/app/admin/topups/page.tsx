@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { requireStaff } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { TOPUP_STATUS, dateTimeRu, money } from '@/lib/format';
 import { clientCode } from '@/lib/config';
@@ -7,6 +8,7 @@ import Submit from '@/components/Submit';
 import { Badge, Flash, Tabs } from '@/components/ui';
 
 export default async function AdminTopups({ searchParams }: { searchParams: { tab?: string; error?: string; ok?: string } }) {
+  await requireStaff();
   const tab = searchParams.tab === 'all' ? 'all' : 'pending';
   let q = db().from('topups').select('*,users!topups_user_id_fkey!inner(id,client_no,name)').order('created_at', { ascending: false }).limit(200);
   if (tab === 'pending') q = q.eq('status', 'pending');

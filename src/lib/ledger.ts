@@ -1,6 +1,6 @@
 import { db } from './db';
 
-export type TxKind = 'topup' | 'order' | 'shipment' | 'cashback' | 'referral' | 'refund' | 'adjust';
+export type TxKind = 'topup' | 'order' | 'shipment' | 'cashback' | 'referral' | 'refund' | 'adjust' | 'bonus';
 
 export class InsufficientFunds extends Error {
   constructor() {

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Submit from './Submit';
 import { matchRules, ruleFee, ruleValueLabel, round2, uniqueCategories, type Rule } from '@/lib/commission';
 import { deliveryCost } from '@/lib/pricing';
+import { perkLinesFor, type PerkRow } from '@/lib/perks';
 import {
   defaultQty,
   serviceAmount,
@@ -44,7 +45,9 @@ type Props = {
   services?: ExtraService[]; // активные услуги
   surcharges?: SurchargeRule[]; // активные надбавки и скидки
   requestedServiceIds?: string[]; // услуги, выбранные клиентом при оформлении
-  initialLines?: Line[]; // строки уже сохранённого расчёта
+  initialLines?: Line[]; // строки уже сохранённого расчёта (без призов)
+  perks?: PerkRow[]; // призы клиента из кейсов: применяются автоматически при сохранении расчёта
+  hasSavedCalc?: boolean; // расчёт уже сохранялся (даже если в нём не было услуг и надбавок)
   initial: { delivery: number | null; insurance: number | null; commission: number | null; category: string | null; ruleId: string | null };
 };
 
@@ -64,6 +67,8 @@ export default function ShipmentCalc({
   surcharges = [],
   requestedServiceIds = [],
   initialLines = [],
+  perks = [],
+  hasSavedCalc = false,
   initial,
 }: Props) {
   const [weight, setWeight] = useState(defaultWeight ? String(defaultWeight) : '');
@@ -81,7 +86,8 @@ export default function ShipmentCalc({
   const [picked, setPicked] = useState<Record<string, number>>(() => {
     const m: Record<string, number> = {};
     const saved = initialLines.filter((l) => l.kind === 'service' && l.ref_id && services.some((s) => s.id === l.ref_id));
-    const ids = saved.length > 0 ? saved.map((l) => l.ref_id as string) : requestedServiceIds.filter((id) => services.some((s) => s.id === id));
+    // Расчёт уже сохранялся (даже без услуг) — берём только его, чтобы убранная менеджером услуга не вернулась; иначе — выбор клиента
+    const ids = hasSavedCalc || saved.length > 0 ? saved.map((l) => l.ref_id as string) : requestedServiceIds.filter((id) => services.some((s) => s.id === id));
     for (const id of ids) {
       const svc = services.find((s) => s.id === id);
       if (svc) m[id] = defaultQty(svc, { places });
@@ -91,9 +97,19 @@ export default function ShipmentCalc({
   // Ручной выбор надбавок: id -> вкл/выкл. Без записи действует «автоматически по условиям».
   const [override, setOverride] = useState<Record<string, boolean>>(() => {
     const o: Record<string, boolean> = {};
-    if (initialLines.length > 0) {
+    if (hasSavedCalc) {
       const saved = new Set(initialLines.filter((l) => l.kind === 'surcharge' || l.kind === 'discount').map((l) => l.ref_id));
-      for (const r of surcharges) o[r.id] = saved.has(r.id);
+      for (const r of surcharges) {
+        const wasOn = saved.has(r.id);
+        // Ручное правило включаем, только если оно было в расчёте.
+        // Автоматическое отключаем, только если оно подходило при прошлом расчёте, но менеджер его выключил.
+        // Остальным даём считаться по условиям (иначе после смены веса надбавки молча пропадали).
+        if (!r.auto_apply) {
+          if (wasOn) o[r.id] = true;
+        } else if (!wasOn && surchargeApplies(r, method, initial.category ?? '', defaultWeight)) {
+          o[r.id] = false;
+        }
+      }
     }
     return o;
   });
@@ -154,7 +170,9 @@ export default function ShipmentCalc({
   const lines: Line[] = [...serviceLines, ...legacyLines, ...surchargeLines, ...adjLine];
   const extras = sumLines(lines);
   const base = round2(ctx.delivery + ctx.insurance + ctx.commission);
-  const total = round2(base + extras);
+  // Призы из кейсов считаются так же, как на сервере (там итог окончательный): здесь только предпросмотр
+  const perkRes = perkLinesFor(perks, { weight: w, delivery: ctx.delivery, commission: ctx.commission, insurance: ctx.insurance }, method, round2(base + extras));
+  const total = round2(base + extras + sumLines(perkRes.lines));
   const adjNoteMissing = adj !== 0 && !adjNote.trim();
 
   return (
@@ -328,6 +346,15 @@ export default function ShipmentCalc({
           <div key={i} className="row between">
             <span>
               {l.name}
+              {l.note ? <span className="muted small"> · {l.note}</span> : null}
+            </span>
+            <span>{signed(l.amount)}</span>
+          </div>
+        ))}
+        {perkRes.lines.map((l, i) => (
+          <div key={`pk${i}`} className="row between">
+            <span>
+              🎁 {l.name}
               {l.note ? <span className="muted small"> · {l.note}</span> : null}
             </span>
             <span>{signed(l.amount)}</span>

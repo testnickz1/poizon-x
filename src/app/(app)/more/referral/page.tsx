@@ -13,7 +13,8 @@ export default async function ReferralPage() {
   const tiers = await loadTiers();
   const [{ count }, { data: earned }] = await Promise.all([
     db().from('users').select('id', { count: 'exact', head: true }).eq('referred_by', u.id),
-    db().from('transactions').select('amount').eq('user_id', u.id).eq('kind', 'referral').gt('amount', 0),
+    // Только проценты с заказов друзей: свой приветственный бонус в «заработано на приглашениях» не входит
+    db().from('transactions').select('amount').eq('user_id', u.id).eq('kind', 'referral').gt('amount', 0).not('note', 'ilike', 'Приветственный бонус%'),
   ]);
   const earnedSum = (earned ?? []).reduce((a, t) => a + Number(t.amount), 0);
   const { tier, next, progress, tiers: list } = tierOf(u.spent_rub, tiers);

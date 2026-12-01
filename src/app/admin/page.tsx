@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { requireStaff } from '@/lib/auth';
 import { db } from '@/lib/db';
 
 async function count(table: string, status: string) {
@@ -7,6 +8,7 @@ async function count(table: string, status: string) {
 }
 
 export default async function AdminHome() {
+  await requireStaff();
   const [newOrders, paidOrders, incoming, requested, paidShipments, topups] = await Promise.all([
     count('orders', 'new'),
     count('orders', 'paid'),

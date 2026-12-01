@@ -60,6 +60,7 @@ export default async function OrderPage({ params, searchParams }: { params: { id
       {o.status === 'priced' && (
         <form action={payOrder} className="card stack">
           <input type="hidden" name="id" value={o.id} />
+          <input type="hidden" name="expected" value={String(o.total_rub)} />
           <Submit confirm={`Списать ${money(o.total_rub)} с баланса?`}>Оплатить {money(o.total_rub)} с баланса</Submit>
           <div className="small muted center">
             На балансе {money(u.balance)} · <Link href="/more/balance" style={{ color: 'var(--accent)' }}>Пополнить</Link>

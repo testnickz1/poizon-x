@@ -1,10 +1,12 @@
 import Link from 'next/link';
+import { requireStaff } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { SHIPMENT_STATUS, dateRu, kg, money } from '@/lib/format';
 import { clientCode } from '@/lib/config';
 import { Badge, Tabs } from '@/components/ui';
 
 export default async function AdminShipments({ searchParams }: { searchParams: { status?: string } }) {
+  await requireStaff();
   // По умолчанию — все отправления, новые сверху: свежая заявка клиента видна сразу, без выбора вкладки.
   const status = searchParams.status && (searchParams.status === 'all' || SHIPMENT_STATUS[searchParams.status]) ? searchParams.status : 'all';
   let query = db()

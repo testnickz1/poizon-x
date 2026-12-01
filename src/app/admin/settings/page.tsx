@@ -46,6 +46,7 @@ export default async function AdminSettings({ searchParams }: { searchParams: { 
           <label className="field"><span>Курс юаня, ₽</span><input type="number" step="0.0001" min="0" name="cny_rate" defaultValue={s.cny_rate} required /></label>
           <label className="field"><span>Стандартная комиссия, ₽ (если нет подходящего правила)</span><input type="number" step="1" min="0" name="service_fee" defaultValue={s.service_fee} required /></label>
           <label className="field"><span>Страховка, % от стоимости товара</span><input type="number" step="0.01" min="0" max="100" name="insurance_percent" defaultValue={s.insurance_percent} required /></label>
+          <label className="field"><span>Лимит ручной скидки менеджера, % от расчёта (админу можно больше)</span><input type="number" step="0.01" min="0" max="100" name="manager_max_discount_pct" defaultValue={s.manager_max_discount_pct} required /></label>
         </div>
         <h3>Реферальная программа</h3>
         <p className="small muted">

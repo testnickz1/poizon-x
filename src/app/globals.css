@@ -268,3 +268,117 @@ tbody tr:hover { background: var(--bg-elev); }
 /* Счётчик в меню админки: сколько записей ждёт действия менеджера */
 .nav-badge { display: inline-block; min-width: 20px; margin-left: 8px; padding: 1px 6px; border-radius: 999px; background: var(--bad); color: #fff; font-size: 12px; font-weight: 800; text-align: center; line-height: 1.5; }
 .admin-nav a.active .nav-badge { background: var(--accent-ink); color: var(--accent); }
+
+/* ===== Кейсы: премиальный Mystery Box (чёрный, бирюзовый, белый, золотые акценты) ===== */
+.case-card, .mbox, .prize-card, .gift-banner, .prize-row { --gold: #e9c76f; --gold-soft: #fff1bd; --gold-deep: #a77a22; }
+
+.case-card {
+  position: relative; overflow: hidden; padding: 16px 14px 18px; border: 1px solid transparent; border-radius: 22px;
+  background:
+    radial-gradient(90% 55% at 50% 0%, rgba(33, 212, 208, 0.26), transparent 62%),
+    radial-gradient(80% 45% at 50% 100%, rgba(233, 199, 111, 0.12), transparent 70%),
+    linear-gradient(180deg, #05191e, #010607) padding-box,
+    linear-gradient(140deg, var(--gold), rgba(33, 212, 208, 0.7) 40%, rgba(33, 212, 208, 0.15) 60%, var(--gold)) border-box;
+  box-shadow: 0 24px 60px -28px rgba(33, 212, 208, 0.55), 0 0 0 1px rgba(0, 0, 0, 0.4);
+}
+.case-card::before { content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0.35; background-image: radial-gradient(rgba(255, 255, 255, 0.5) 1px, transparent 1.4px); background-size: 26px 26px; mask-image: radial-gradient(70% 55% at 50% 22%, #000, transparent); -webkit-mask-image: radial-gradient(70% 55% at 50% 22%, #000, transparent); }
+.case-stage { position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.case-eyebrow { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px; border-radius: 99px; font-size: 11px; font-weight: 800; letter-spacing: 1.6px; text-transform: uppercase; color: var(--gold-soft); border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent); background: color-mix(in srgb, var(--gold) 10%, transparent); }
+.case-title { font-family: var(--font-head); font-size: 24px; letter-spacing: 0.4px; background: linear-gradient(90deg, #fff 10%, var(--gold-soft) 55%, var(--gold) 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.case-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.case-chip { padding: 4px 10px; border-radius: 99px; font-size: 12px; font-weight: 700; color: #d6fbf9; border: 1px solid rgba(33, 212, 208, 0.35); background: rgba(33, 212, 208, 0.08); }
+
+/* Сцена с коробкой */
+.mbox { position: relative; width: 270px; height: 262px; margin: 0 auto 16px; }
+.mbox-svg { position: relative; z-index: 3; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 16px 22px rgba(0, 0, 0, 0.6)); animation: mbox-float 4.6s ease-in-out infinite; }
+.mbox-lid, .mbox-body { transform-box: fill-box; transform-origin: 50% 100%; }
+.mbox-open { opacity: 0; }
+.mbox-seam { animation: seam-pulse 2.6s ease-in-out infinite; }
+.mbox-rays { position: absolute; z-index: 0; left: 50%; top: 52%; width: 330px; height: 330px; margin: -165px 0 0 -165px; border-radius: 50%; opacity: 0.55; background: repeating-conic-gradient(from 0deg, rgba(33, 212, 208, 0.28) 0 5deg, transparent 5deg 15deg); -webkit-mask-image: radial-gradient(closest-side, transparent 22%, #000 48%, transparent 100%); mask-image: radial-gradient(closest-side, transparent 22%, #000 48%, transparent 100%); animation: spin 36s linear infinite; }
+.mbox-glow { position: absolute; z-index: 1; left: 50%; bottom: 12px; width: 240px; height: 80px; transform: translateX(-50%); border-radius: 50%; background: radial-gradient(closest-side, rgba(33, 212, 208, 0.75), transparent); filter: blur(12px); opacity: 0.55; animation: mbox-breathe 3.4s ease-in-out infinite; }
+.mbox-beam { position: absolute; z-index: 2; left: 50%; top: 24px; width: 170px; height: 210px; transform: translateX(-50%) scaleY(0.2); transform-origin: 50% 100%; background: linear-gradient(to top, rgba(255, 241, 189, 0.95), rgba(155, 251, 246, 0.5) 50%, transparent); clip-path: polygon(34% 100%, 66% 100%, 100% 0, 0 0); opacity: 0; filter: blur(3px); }
+.mbox-ring { position: absolute; z-index: 2; left: 50%; top: 60%; width: 50px; height: 50px; border-radius: 50%; border: 2px solid var(--gold-soft); transform: translate(-50%, -50%) scale(0.2); opacity: 0; }
+.mbox-ring.r2 { border-color: rgba(33, 212, 208, 0.9); }
+.dust { position: absolute; z-index: 1; border-radius: 50%; background: #aefcf8; box-shadow: 0 0 8px #21d4d0; opacity: 0; animation: dust-rise 5s ease-in-out infinite; }
+.spark { position: absolute; z-index: 4; left: 50%; top: 44%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: radial-gradient(circle, #fff, var(--gold)); box-shadow: 0 0 12px var(--gold); opacity: 0; }
+.spark.teal { background: radial-gradient(circle, #fff, #21d4d0); box-shadow: 0 0 12px #21d4d0; }
+
+.mbox.shake .mbox-svg { animation: mbox-shake 0.4s ease-in-out infinite; }
+.mbox.shake .mbox-glow { animation: mbox-charge 1.7s ease-in forwards; }
+.mbox.shake .mbox-rays { animation: spin 3s linear infinite; opacity: 0.9; }
+.mbox.shake .mbox-seam { animation: seam-charge 1.7s ease-in forwards; }
+.mbox.burst .mbox-svg { animation: mbox-pop 0.55s ease-out both; }
+.mbox.burst .mbox-lid { animation: mbox-lid 0.8s cubic-bezier(0.2, 0.7, 0.3, 1) forwards; }
+.mbox.burst .mbox-open { opacity: 1; transition: opacity 0.2s; }
+.mbox.burst .mbox-beam { animation: mbox-beam 0.9s ease-out forwards; }
+.mbox.burst .mbox-glow { opacity: 1; transform: translateX(-50%) scale(1.6); transition: all 0.4s ease-out; }
+.mbox.burst .mbox-rays { opacity: 1; animation: spin 6s linear infinite; }
+.mbox.burst .mbox-ring { animation: ring-out 0.95s ease-out forwards; }
+.mbox.burst .mbox-ring.r2 { animation-delay: 0.12s; }
+.mbox.burst .spark { animation: spark-fly 0.95s ease-out forwards; }
+.mbox.reveal { display: none; }
+
+/* Карточка приза: оформление по редкости (обычный — бирюзовый, необычный — белый с бирюзой, редкий — золотой) */
+.prize-card { --glow: 33, 212, 208; position: relative; overflow: hidden; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; padding: 20px 16px 16px; border-radius: 22px; border: 1px solid rgba(var(--glow), 0.55); background: radial-gradient(90% 60% at 50% 0%, rgba(var(--glow), 0.28), transparent 65%), linear-gradient(170deg, #07252b, #010607 72%); box-shadow: 0 22px 54px -22px rgba(var(--glow), 0.8), inset 0 0 40px -20px rgba(var(--glow), 0.6); animation: prize-in 0.65s cubic-bezier(0.2, 1.2, 0.3, 1) both; }
+.prize-card.r-rare { --glow: 190, 252, 248; }
+.prize-card.r-epic { --glow: 233, 199, 111; border-color: rgba(233, 199, 111, 0.85); }
+/* Внутри карточки кейса своя рамка не нужна: остаётся только свечение редкости */
+.case-card .prize-card { border: 0; box-shadow: none; padding: 6px 0 0; background: radial-gradient(90% 60% at 50% 0%, rgba(var(--glow), 0.24), transparent 65%); }
+.prize-card > *:not(.prize-rays):not(.confetti) { position: relative; z-index: 2; }
+.prize-rays { position: absolute; z-index: 0; left: 50%; top: 22%; width: 420px; height: 420px; margin: -210px 0 0 -210px; border-radius: 50%; opacity: 0.55; background: repeating-conic-gradient(from 0deg, rgba(var(--glow), 0.22) 0 6deg, transparent 6deg 16deg); -webkit-mask-image: radial-gradient(closest-side, #000 15%, transparent 100%); mask-image: radial-gradient(closest-side, #000 15%, transparent 100%); animation: spin 30s linear infinite; }
+.rarity { padding: 4px 12px; border-radius: 99px; font-size: 11px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; color: rgb(var(--glow)); border: 1px solid rgba(var(--glow), 0.55); background: rgba(var(--glow), 0.1); }
+.prize-medal { position: relative; width: 92px; height: 92px; display: grid; place-items: center; border-radius: 50%; background: conic-gradient(from 0deg, var(--gold-soft), var(--gold-deep), var(--gold-soft), var(--gold), var(--gold-soft)); box-shadow: 0 0 36px -2px rgba(var(--glow), 0.9); animation: medal-in 0.8s cubic-bezier(0.2, 1.4, 0.3, 1) both; }
+.prize-medal::before { content: ''; position: absolute; inset: 5px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #123c44, #02090b 75%); }
+.prize-ico { position: relative; z-index: 1; display: grid; place-items: center; color: var(--gold-soft); filter: drop-shadow(0 0 8px rgba(233, 199, 111, 0.8)); }
+.prize-name { font-family: var(--font-head); font-size: 30px; line-height: 1.15; background: linear-gradient(180deg, #fff, rgb(var(--glow))); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.prize-sub { font-weight: 800; letter-spacing: 0.3px; color: #e8fffe; }
+.prize-note { max-width: 280px; }
+.confetti { position: absolute; z-index: 1; left: 50%; top: 18%; width: 0; height: 0; pointer-events: none; }
+.confetti i { position: absolute; width: 7px; height: 12px; border-radius: 2px; background: #21d4d0; opacity: 0; animation: confetti-fall 1.9s ease-out forwards; }
+.confetti i.g { background: var(--gold); }
+
+/* Списки призов */
+.prize-row { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.prize-row:first-child { border-top: 0; }
+.prize-row .pi { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 10px; background: var(--bg-elev-2); color: var(--accent); }
+.prize-row.epic .pi { color: #1b1300; background: linear-gradient(135deg, var(--gold-soft), var(--gold)); }
+.prize-row .pn { flex: 1; min-width: 0; }
+.prize-row .pc { font-weight: 800; font-variant-numeric: tabular-nums; }
+.prize-row.epic .pc { color: var(--gold); }
+.prize-row .bar { height: 4px; margin-top: 6px; border-radius: 99px; background: var(--bg); overflow: hidden; }
+.prize-row .bar > i { display: block; height: 100%; background: linear-gradient(90deg, #21d4d0, #9bfbf6); border-radius: 99px; }
+.prize-row.epic .bar > i { background: linear-gradient(90deg, var(--gold-deep), var(--gold-soft)); }
+
+.gift-banner { position: relative; overflow: hidden; display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: var(--radius); border: 1px solid transparent; background: linear-gradient(120deg, #031014, color-mix(in srgb, var(--accent) 20%, #031014)) padding-box, linear-gradient(120deg, var(--gold), rgba(33, 212, 208, 0.6)) border-box; }
+.gift-banner::after { content: ''; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, 0.12) 50%, transparent 65%); transform: translateX(-130%); animation: sheen 4.5s ease-in-out infinite; }
+.gift-banner .gi { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 12px; color: #1b1300; background: linear-gradient(135deg, var(--gold-soft), var(--gold)); box-shadow: 0 0 18px -4px var(--gold); animation: gift-wiggle 3.2s ease-in-out infinite; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes mbox-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+@keyframes mbox-breathe { 0%, 100% { opacity: 0.45; } 50% { opacity: 0.9; } }
+@keyframes seam-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+@keyframes seam-charge { from { opacity: 0.6; } to { opacity: 1; } }
+@keyframes dust-rise { 0% { opacity: 0; transform: translateY(14px); } 30% { opacity: 0.9; } 100% { opacity: 0; transform: translateY(-46px); } }
+@keyframes mbox-shake {
+  0%, 100% { transform: translate(0, 0) rotate(0); }
+  20% { transform: translate(-6px, 1px) rotate(-3.5deg); }
+  40% { transform: translate(6px, -1px) rotate(3.5deg); }
+  60% { transform: translate(-5px, 1px) rotate(-2.5deg); }
+  80% { transform: translate(5px, 0) rotate(2.5deg); }
+}
+@keyframes mbox-charge { from { opacity: 0.5; transform: translateX(-50%) scale(1); } to { opacity: 1; transform: translateX(-50%) scale(1.45); } }
+@keyframes mbox-pop { 0% { transform: scale(1); } 40% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@keyframes mbox-lid { 0% { transform: translateY(0) rotate(0); opacity: 1; } 100% { transform: translateY(-84px) rotate(-18deg); opacity: 0; } }
+@keyframes mbox-beam { 0% { opacity: 0; transform: translateX(-50%) scaleY(0.2); } 35% { opacity: 1; } 100% { opacity: 0.85; transform: translateX(-50%) scaleY(1.08); } }
+@keyframes ring-out { 0% { opacity: 0.95; transform: translate(-50%, -50%) scale(0.3); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(5.4); } }
+@keyframes spark-fly { 0% { opacity: 1; transform: translate(0, 0) scale(0.5); } 100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(calc(var(--s) * 1.3)); } }
+@keyframes prize-in { 0% { opacity: 0; transform: translateY(26px) scale(0.86); } 100% { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes medal-in { 0% { opacity: 0; transform: scale(0.3) rotate(-120deg); } 100% { opacity: 1; transform: scale(1) rotate(0); } }
+@keyframes confetti-fall { 0% { opacity: 1; transform: translate(0, 0) rotate(0); } 100% { opacity: 0; transform: translate(var(--x), 260px) rotate(var(--r)); } }
+@keyframes gift-wiggle { 0%, 82%, 100% { transform: rotate(0); } 86% { transform: rotate(-9deg); } 90% { transform: rotate(8deg); } 94% { transform: rotate(-5deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .mbox-svg, .mbox-glow, .mbox-rays, .mbox-seam, .dust, .prize-rays, .gift-banner::after, .gift-banner .gi, .mbox.shake .mbox-svg { animation: none !important; }
+  .mbox.burst .spark, .confetti { display: none; }
+  .prize-card, .prize-medal { animation-duration: 0.01s; }
+}

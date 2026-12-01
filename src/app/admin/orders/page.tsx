@@ -1,10 +1,12 @@
 import Link from 'next/link';
+import { requireStaff } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { ORDER_STATUS, dateRu, money } from '@/lib/format';
 import { clientCode } from '@/lib/config';
 import { Badge } from '@/components/ui';
 
 export default async function AdminOrders({ searchParams }: { searchParams: { status?: string; q?: string } }) {
+  await requireStaff();
   const status = searchParams.status && ORDER_STATUS[searchParams.status] ? searchParams.status : '';
   const q = (searchParams.q ?? '').replace(/\D/g, '');
 

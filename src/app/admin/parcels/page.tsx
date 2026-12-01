@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { requireStaff } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { PARCEL_STATUS, dateRu, kg } from '@/lib/format';
 import { clientCode } from '@/lib/config';
@@ -13,6 +14,7 @@ type Row = {
 };
 
 export default async function AdminParcels({ searchParams }: { searchParams: { tab?: string; error?: string; ok?: string } }) {
+  await requireStaff();
   // На складе показываем только то, что физически ждёт обработки: едет на склад и лежит на складе.
   // «В отправлении» и «Отправлен» смотрятся в карточке отправления.
   const TABS = ['incoming', 'in_stock'];

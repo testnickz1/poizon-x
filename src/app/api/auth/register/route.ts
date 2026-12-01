@@ -3,18 +3,22 @@ import { db, User } from '@/lib/db';
 import { hashPassword, isEmail, findReferrer } from '@/lib/auth';
 import { createSession } from '@/lib/session';
 import { verifyInitData } from '@/lib/telegram';
-import { notifyStaff } from '@/lib/notify';
+import { notify, notifyStaff } from '@/lib/notify';
+import { grantWelcomeOnRegister } from '@/lib/cases';
 import { clientCode } from '@/lib/config';
+import { clientIp, rateLimited, TOO_MANY } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
 const bad = (error: string, status = 400) => NextResponse.json({ ok: false, error }, { status });
 
 export async function POST(req: Request) {
+  // Не больше 10 регистраций в час с одного IP: защита от массового создания аккаунтов и перебора адресов
+  if (rateLimited(`register:ip:${clientIp(req)}`, 10, 60 * 60_000)) return bad(TOO_MANY, 429);
   const body = await req.json().catch(() => ({}));
-  const name = String(body.name ?? '').trim();
-  const email = String(body.email ?? '').trim().toLowerCase();
-  const password = String(body.password ?? '');
+  const name = String(body.name ?? '').trim().slice(0, 100);
+  const email = String(body.email ?? '').trim().toLowerCase().slice(0, 254);
+  const password = String(body.password ?? '').slice(0, 200);
 
   if (!name) return bad('Введите имя');
   if (!isEmail(email)) return bad('Некорректная почта');
@@ -51,5 +55,9 @@ export async function POST(req: Request) {
   const u = created as User;
   await createSession(u.id);
   await notifyStaff(`👤 Новый клиент ${clientCode(u.client_no)} · ${u.name}`, `/admin/users/${u.id}`, 'Открыть клиента');
+  // Welcome Case: один на пользователя (повторная выдача по тому же источнику ничего не делает). Сбой не мешает регистрации.
+  if (await grantWelcomeOnRegister(u.id)) {
+    await notify(u.id, '🎁 Вам доступен подарок: Welcome Case! Откройте его в приложении.', '/cases');
+  }
   return NextResponse.json({ ok: true });
 }

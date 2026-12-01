@@ -11,11 +11,15 @@ import { clientCode } from '@/lib/config';
 import { platformFromUrl, money, TOPUP_METHODS } from '@/lib/format';
 import { getDeliveryMethods } from '@/lib/settings';
 import { serviceAvailable } from '@/lib/extras';
+import { rateLimited } from '@/lib/rateLimit';
+import { getCasesMode, getRequireTelegram, releasePerks } from '@/lib/cases';
 
 /* ---------------- Заказы ---------------- */
 
 export async function createOrder(fd: FormData) {
   const u = await requireUser();
+  // Защита от заваливания менеджеров заказами: не больше 30 в час с одного аккаунта
+  if (rateLimited(`order:${u.id}`, 30, 3_600_000)) fail('/orders/new', 'Слишком много заказов за час. Попробуйте позже');
   const url = str(fd, 'url');
   const qty = Math.floor(num(fd, 'qty'));
   const price = num(fd, 'price_cny');
@@ -49,19 +53,22 @@ export async function payOrder(fd: FormData) {
   const id = str(fd, 'id');
   const back = `/orders/${id}`;
 
-  // Сначала атомарно захватываем заказ: второй клик не найдёт status='priced'
-  const { data: o } = await db()
+  // Сначала атомарно захватываем заказ: второй клик не найдёт status='priced'.
+  // Сумма с экрана (expected) должна совпасть с текущей ценой: если менеджер успел пересчитать, клиент платит только за то, что видел.
+  const expected = num(fd, 'expected');
+  let claim = db()
     .from('orders')
     .update({ status: 'paid', updated_at: new Date().toISOString() })
     .eq('id', id)
     .eq('user_id', u.id)
-    .eq('status', 'priced')
-    .select('id,no,total_rub')
-    .maybeSingle();
+    .eq('status', 'priced');
+  if (Number.isFinite(expected)) claim = claim.eq('total_rub', expected);
+  const { data: o } = await claim.select('id,no,total_rub').maybeSingle();
   if (!o) {
     // Повторный клик по уже оплаченному заказу — не ошибка, просто показываем заказ
     const { data: cur } = await db().from('orders').select('status').eq('id', id).eq('user_id', u.id).maybeSingle();
     if (cur && ['paid', 'purchased', 'to_warehouse', 'at_warehouse'].includes(cur.status)) redirect(back);
+    if (cur?.status === 'priced') fail(back, 'Стоимость заказа изменилась. Обновите страницу и проверьте цену');
     fail(back, 'Заказ недоступен для оплаты');
   }
 
@@ -126,7 +133,8 @@ export async function createShipment(fd: FormData) {
   if (methods.length > 0 && !methods.includes(method)) fail('/shipments/new', 'Выберите вид доставки');
 
   // Услуги, которые клиент отметил при оформлении: только активные, доступные клиенту и подходящие к виду доставки
-  const askedIds = fd.getAll('service').map(String).filter(Boolean);
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const askedIds = Array.from(new Set(fd.getAll('service').map(String).filter((x) => uuidRe.test(x)))).slice(0, 30);
   let requestedServices: string[] = [];
   if (askedIds.length > 0) {
     const { data: svcs } = await db()
@@ -170,17 +178,20 @@ export async function payShipment(fd: FormData) {
   const id = str(fd, 'id');
   const back = `/shipments/${id}`;
 
-  const { data: s } = await db()
+  // Сумма с экрана (expected) должна совпасть с текущей ценой: если менеджер успел пересчитать, клиент платит только за то, что видел
+  const expected = num(fd, 'expected');
+  let claim = db()
     .from('shipments')
     .update({ status: 'paid', updated_at: new Date().toISOString() })
     .eq('id', id)
     .eq('user_id', u.id)
-    .eq('status', 'priced')
-    .select('id,no,cost_rub')
-    .maybeSingle();
+    .eq('status', 'priced');
+  if (Number.isFinite(expected)) claim = claim.eq('cost_rub', expected);
+  const { data: s } = await claim.select('id,no,cost_rub').maybeSingle();
   if (!s) {
     const { data: cur } = await db().from('shipments').select('status').eq('id', id).eq('user_id', u.id).maybeSingle();
     if (cur && ['paid', 'sent', 'in_transit', 'arrived', 'delivered'].includes(cur.status)) redirect(back);
+    if (cur?.status === 'priced') fail(back, 'Стоимость отправления изменилась. Обновите страницу и проверьте цену');
     fail(back, 'Отправление недоступно для оплаты');
   }
 
@@ -224,9 +235,49 @@ export async function cancelShipment(fd: FormData) {
     .maybeSingle();
   if (!data) fail(`/shipments/${id}`, 'Это отправление уже нельзя отменить');
   await db().from('parcels').update({ status: 'in_stock', shipment_id: null }).eq('shipment_id', id).eq('user_id', u.id);
+  await releasePerks(id); // призы из кейсов возвращаются клиенту
   revalidatePath('/shipments');
   revalidatePath('/warehouse');
   redirect(`/shipments/${id}`);
+}
+
+/* ---------------- Кейсы ---------------- */
+
+export type OpenCaseResult =
+  | { ok: true; prize: { name: string; kind: string; amount: number; chance: number; perkDays: number } }
+  | { ok: false; error: string };
+
+const CASE_ERRORS: Record<string, string> = {
+  not_found: 'Кейс не найден',
+  already_opened: 'Этот кейс уже открыт',
+  case_disabled: 'Этот кейс сейчас недоступен',
+  need_telegram: 'Чтобы открыть кейс, привяжите Telegram: откройте приложение через бота и войдите в свой аккаунт',
+  telegram_used: 'Подарок за регистрацию уже получен с этого Telegram',
+  no_prizes: 'В кейсе пока нет призов. Попробуйте позже',
+};
+
+/**
+ * Открыть кейс. Приз выбирает база данных (SQL open_case), одной транзакцией: награда начисляется один раз,
+ * повторно открыть тот же кейс нельзя. Клиент получает только результат.
+ */
+export async function openCaseAction(grantId: string): Promise<OpenCaseResult> {
+  const u = await requireUser();
+  if (!/^[0-9a-f-]{36}$/i.test(String(grantId))) return { ok: false, error: CASE_ERRORS.not_found };
+  if (rateLimited(`opencase:${u.id}`, 20, 60_000)) return { ok: false, error: 'Слишком много попыток. Подождите минуту' };
+  if ((await getCasesMode()) === 'off') return { ok: false, error: CASE_ERRORS.case_disabled };
+
+  // Привязка Telegram обязательна (защита от мультиаккаунтов); админы открывают без неё, чтобы проверять дизайн
+  const requireTg = (await getRequireTelegram()) && u.role !== 'admin';
+  const { data, error } = await db().rpc('open_case', { p_grant: grantId, p_user: u.id, p_require_tg: requireTg });
+  if (error) {
+    console.error('open_case failed', error);
+    return { ok: false, error: 'Не удалось открыть кейс. Попробуйте ещё раз' };
+  }
+  const r = data as { ok?: boolean; error?: string; name: string; kind: string; amount: number; chance: number; perk_days: number } | null;
+  if (!r || !r.ok) return { ok: false, error: CASE_ERRORS[r?.error ?? ''] ?? 'Не удалось открыть кейс' };
+
+  // Страницы не обновляем здесь: иначе кейс исчез бы посреди анимации. Клиент вызовет router.refresh() после показа приза.
+  return { ok: true, prize: { name: r.name, kind: r.kind, amount: Number(r.amount), chance: Number(r.chance), perkDays: Number(r.perk_days) } };
 }
 
 /* ---------------- Адреса, уведомления, пополнение ---------------- */
@@ -258,6 +309,8 @@ export async function toggleNotify() {
 
 export async function createTopup(fd: FormData) {
   const u = await requireUser();
+  // Не больше 10 заявок на пополнение в час с одного аккаунта
+  if (rateLimited(`topup:${u.id}`, 10, 3_600_000)) fail('/more/balance', 'Слишком много заявок за час. Попробуйте позже');
   const amount = num(fd, 'amount');
   const method = str(fd, 'method');
   if (!Number.isFinite(amount) || amount < 100) fail('/more/balance', 'Минимальная сумма пополнения — 100 ₽');

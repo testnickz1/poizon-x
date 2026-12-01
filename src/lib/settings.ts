@@ -6,6 +6,7 @@ export type Settings = {
   referral_bonus: number; // бонус другу за первый выкупленный заказ, ₽
   referral_percent: number; // % пригласившему с каждого выкупленного заказа друга
   referral_months: number; // сколько месяцев после регистрации друга действует процент (0 — без ограничения)
+  manager_max_discount_pct: number; // максимальная ручная скидка менеджера в % от суммы расчёта (для админа не действует)
   insurance_percent: number;
   delivery_methods: string;
   warehouse_address: string;
@@ -18,6 +19,7 @@ export const DEFAULT_SETTINGS: Settings = {
   referral_bonus: 300,
   referral_percent: 2,
   referral_months: 0,
+  manager_max_discount_pct: 10,
   insurance_percent: 0,
   delivery_methods: 'Авиа — 7–12 дней, Авто — 15–25 дней',
   warehouse_address: 'Адрес склада пока не задан. Напишите менеджеру.\n\nУкажите {CODE} в имени получателя.',
@@ -34,6 +36,8 @@ export async function getSettings(): Promise<Settings> {
   s.referral_bonus = Number(s.referral_bonus) || 0;
   s.referral_percent = Number(s.referral_percent) || 0;
   s.referral_months = Math.max(0, Math.floor(Number(s.referral_months) || 0));
+  const md = Number(s.manager_max_discount_pct);
+  s.manager_max_discount_pct = Number.isFinite(md) ? Math.min(100, Math.max(0, md)) : DEFAULT_SETTINGS.manager_max_discount_pct;
   s.insurance_percent = Number(s.insurance_percent) || 0;
   return s;
 }
@@ -71,6 +75,9 @@ export async function getDeliveryMethods(settings?: Settings): Promise<DeliveryM
       min_cost: Number(t.min_cost),
     }));
   }
+  // Старый текстовый список — только пока в админке вообще нет видов доставки. Если админ создал виды и выключил их, клиенту ничего не навязываем.
+  const { count } = await db().from('delivery_tariffs').select('id', { count: 'exact', head: true });
+  if ((count ?? 0) > 0) return [];
   const s = settings ?? (await getSettings());
   return methodsList(s).map((name) => ({ id: null, name, days: null, description: null, per_kg: 0, min_cost: 0 }));
 }

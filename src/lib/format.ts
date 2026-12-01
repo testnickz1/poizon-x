@@ -59,6 +59,7 @@ export const TX_KIND: Record<string, string> = {
   shipment: 'Оплата отправления',
   cashback: 'Кешбэк',
   referral: 'Реферальный бонус',
+  bonus: 'Бонус из кейса',
   refund: 'Возврат',
   adjust: 'Корректировка',
 };

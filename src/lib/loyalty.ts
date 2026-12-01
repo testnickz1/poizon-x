@@ -22,13 +22,21 @@ export async function loadTiers(): Promise<Tier[]> {
 /** Уровень клиента по сумме выкупленных товаров (₽). */
 export function tierOf(spentRub: number, tiers: Tier[] = DEFAULT_TIERS) {
   const list = [...tiers].sort((a, b) => a.from - b.from);
-  const s = Number(spentRub) || 0;
+  const s = Math.max(0, Number(spentRub) || 0);
+  // Ниже первого порога (например, админ убрал уровень с нулём): отдельный «нулевой» уровень без кешбэка
+  if (list.length === 0 || s < list[0].from) {
+    const base: Tier = { name: 'Без уровня', from: 0, pct: 0 };
+    const next = list[0] ?? null;
+    const progress = next && next.from > 0 ? Math.min(100, Math.max(0, (s / next.from) * 100)) : 0;
+    return { tier: base, next, progress, index: -1, tiers: list };
+  }
   let idx = 0;
   list.forEach((t, i) => {
     if (s >= t.from) idx = i;
   });
   const tier = list[idx];
   const next = list[idx + 1] ?? null;
-  const progress = next ? Math.min(100, Math.max(0, ((s - tier.from) / (next.from - tier.from)) * 100)) : 100;
+  const span = next ? next.from - tier.from : 0;
+  const progress = next && span > 0 ? Math.min(100, Math.max(0, ((s - tier.from) / span) * 100)) : 100;
   return { tier, next, progress, index: idx, tiers: list };
 }

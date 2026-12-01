@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'crypto';
 import { NextResponse } from 'next/server';
 import { tgApi } from '@/lib/telegram';
 import { db } from '@/lib/db';
@@ -34,7 +35,10 @@ const HELP =
 
 export async function POST(req: Request) {
   const secret = process.env.TELEGRAM_WEBHOOK_SECRET;
-  if (!secret || req.headers.get('x-telegram-bot-api-secret-token') !== secret) {
+  // Секрет сравниваем за постоянное время, чтобы его нельзя было подобрать по времени ответа
+  const given = Buffer.from(req.headers.get('x-telegram-bot-api-secret-token') ?? '');
+  const expected = Buffer.from(secret ?? '');
+  if (!secret || given.length !== expected.length || !timingSafeEqual(given, expected)) {
     return NextResponse.json({ ok: false }, { status: 403 });
   }
 

@@ -55,6 +55,7 @@ export default async function ShipmentPage({ params, searchParams }: { params: {
       {s.status === 'priced' && (
         <form action={payShipment} className="card stack">
           <input type="hidden" name="id" value={s.id} />
+          <input type="hidden" name="expected" value={String(s.cost_rub)} />
           <Submit confirm={`Списать ${money(s.cost_rub)} с баланса?`}>Оплатить {money(s.cost_rub)} с баланса</Submit>
           <div className="small muted center">
             На балансе {money(u.balance)} · <Link href="/more/balance" style={{ color: 'var(--accent)' }}>Пополнить</Link>

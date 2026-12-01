@@ -1,10 +1,12 @@
 import Link from 'next/link';
+import { requireStaff } from '@/lib/auth';
 import { db, User } from '@/lib/db';
 import { clientCode } from '@/lib/config';
 import { ROLE_LABEL, dateRu, kg, money } from '@/lib/format';
 import { tierOf, loadTiers } from '@/lib/loyalty';
 
 export default async function AdminUsers({ searchParams }: { searchParams: { q?: string } }) {
+  await requireStaff();
   const q = (searchParams.q ?? '').trim().replace(/[,()%]/g, ' ');
   let query = db().from('users').select('*').order('created_at', { ascending: false }).limit(200);
   if (q) {

@@ -30,6 +30,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     ...(u.role === 'admin'
       ? [
           { href: '/admin/pricing', label: 'Цены и услуги' },
+          { href: '/admin/cases', label: 'Кейсы' },
           { href: '/admin/settings', label: 'Настройки' },
         ]
       : []),

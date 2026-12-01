@@ -1,5 +1,6 @@
 import Link from 'next/link';
-import { MapPin, Warehouse, Wallet, Gift, Bell, Send, MessageCircle, Megaphone, ChevronRight, Shield, LogOut, Calculator } from 'lucide-react';
+import { MapPin, Warehouse, Wallet, Gift, Bell, Send, MessageCircle, Megaphone, ChevronRight, Shield, LogOut, Calculator, Sparkles } from 'lucide-react';
+import { hasCaseActivity } from '@/lib/cases';
 import { requireUser } from '@/lib/auth';
 import { clientCode, SUPPORT_LINK, CHANNEL } from '@/lib/config';
 import { money } from '@/lib/format';
@@ -12,6 +13,7 @@ export default async function MorePage() {
   const code = clientCode(u.client_no);
   const { tier } = tierOf(u.spent_rub, await loadTiers());
   const staff = u.role === 'manager' || u.role === 'admin';
+  const hasCases = await hasCaseActivity(u.id);
 
   return (
     <div className="stack">
@@ -33,6 +35,7 @@ export default async function MorePage() {
         <Link href="/more/addresses"><MapPin size={20} /><span className="grow">Мои адреса доставки</span><ChevronRight size={18} /></Link>
         <Link href="/more/warehouse-address"><Warehouse size={20} /><span className="grow">Адрес склада в Китае ({code})</span><ChevronRight size={18} /></Link>
         <Link href="/more/balance"><Wallet size={20} /><span className="grow">Баланс</span><b>{money(u.balance)}</b><ChevronRight size={18} /></Link>
+        {hasCases && <Link href="/cases"><Sparkles size={20} /><span className="grow">Мои кейсы</span><ChevronRight size={18} /></Link>}
         <Link href="/more/referral"><Gift size={20} /><span className="grow">Пригласить друга</span><span className="small muted">{tier.name}</span><ChevronRight size={18} /></Link>
         <form action={toggleNotify} style={{ display: 'contents' }}>
           <button type="submit">
