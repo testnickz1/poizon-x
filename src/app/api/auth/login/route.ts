@@ -4,6 +4,7 @@ import { checkPassword } from '@/lib/auth';
 import { createSession } from '@/lib/session';
 import { verifyInitData } from '@/lib/telegram';
 import { clientIp, rateLimited, TOO_MANY } from '@/lib/rateLimit';
+import { sendEmailCode } from '@/lib/emailVerify';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,6 +23,16 @@ export async function POST(req: Request) {
   const user = data as User | null;
   const valid = user?.password_hash ? await checkPassword(password, user.password_hash) : false;
   if (!user || !valid) return NextResponse.json({ ok: false, error: 'Неверная почта или пароль' }, { status: 401 });
+
+  // Аккаунт, созданный по почте вне Telegram, входит только после подтверждения почты кодом из письма
+  if (user.activation_required && !user.email_verified_at) {
+    if (rateLimited(`loginmail:${user.id}`, 3, 10 * 60_000)) return NextResponse.json({ ok: false, error: TOO_MANY }, { status: 429 });
+    const sent = await sendEmailCode(user.id, email);
+    return NextResponse.json(
+      { ok: false, verify: sent, email, error: sent ? 'Подтвердите почту: мы отправили код' : 'Не удалось отправить код. Попробуйте позже' },
+      { status: 403 },
+    );
+  }
 
   // Внутри Telegram: привязываем Telegram, если он свободен
   const init = verifyInitData(body.initData);

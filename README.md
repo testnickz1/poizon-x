@@ -117,3 +117,27 @@ npm run build
 
 - Автопарсинг товара по ссылке — точка расширения `platformFromUrl` в `src/lib/format.ts`.
 - Онлайн-оплата (сейчас пополнение вручную через менеджера), мультиязычность.
+
+## API (JSON)
+
+Все ответы: `{ "ok": true, ... }` или `{ "ok": false, "error": "..." }`. Авторизация: JWT в cookie `sid` (выдаётся при входе). Изменяющие запросы принимают только `Content-Type: application/json`.
+
+| Метод и адрес | Что делает |
+|---|---|
+| `POST /api/auth/register`, `POST /api/auth/login` | регистрация и вход (по почте и паролю) |
+| `POST /api/auth/verify`, `POST /api/auth/resend` | подтверждение почты кодом из письма и повторная отправка кода |
+| `GET /api/me` | мой профиль |
+| `PATCH /api/me` | сменить имя и/или пароль: `{ "name", "currentPassword", "newPassword" }` |
+| `DELETE /api/me` | удалить (обезличить) аккаунт: `{ "password" }` |
+| `GET /api/addresses` / `POST /api/addresses` | список адресов / добавить: `{ "recipient", "phone", "city", "address" }` |
+| `GET`, `PATCH`, `DELETE /api/addresses/{id}` | один адрес / изменить (можно часть полей) / удалить |
+
+Пример (curl):
+
+```bash
+curl -c jar.txt -H "Content-Type: application/json" -d '{"email":"me@example.com","password":"секрет123"}' https://ВАШ-САЙТ/api/auth/login
+curl -b jar.txt https://ВАШ-САЙТ/api/me
+curl -b jar.txt -H "Content-Type: application/json" -d '{"recipient":"Иван","phone":"+79990000000","city":"Москва","address":"ул. Ленина, 1"}' https://ВАШ-САЙТ/api/addresses
+curl -b jar.txt -X PATCH -H "Content-Type: application/json" -d '{"city":"Казань"}' https://ВАШ-САЙТ/api/addresses/<id>
+curl -b jar.txt -X DELETE https://ВАШ-САЙТ/api/addresses/<id>
+```

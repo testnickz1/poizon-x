@@ -12,7 +12,8 @@ export const getUser = cache(async (): Promise<User | null> => {
   const id = await sessionUserId();
   if (!id) return null;
   const { data } = await db().from('users').select('*').eq('id', id).maybeSingle();
-  return (data as User) ?? null;
+  const u = (data as User) ?? null;
+  return u && !u.deleted_at ? u : null; // удалённый аккаунт: сессия больше не действует
 });
 
 export async function requireUser(): Promise<User> {

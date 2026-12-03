@@ -5,6 +5,8 @@ import { createSession } from '@/lib/session';
 import { verifyInitData } from '@/lib/telegram';
 import { notify, notifyStaff } from '@/lib/notify';
 import { grantWelcomeOnRegister } from '@/lib/cases';
+import { mailEnabled } from '@/lib/mail';
+import { sendEmailCode } from '@/lib/emailVerify';
 import { clientCode } from '@/lib/config';
 import { clientIp, rateLimited, TOO_MANY } from '@/lib/rateLimit';
 
@@ -38,6 +40,9 @@ export async function POST(req: Request) {
   }
 
   const referredBy = await findReferrer(body.ref || init?.startParam);
+  // Вне Telegram аккаунт активируется кодом из письма. Из Telegram (личность подтверждена им) вход сразу, почту можно подтвердить позже.
+  // Пока почта не настроена на сервере, требование выключено и всё работает как раньше.
+  const needVerify = !init && mailEnabled();
   const { data: created, error } = await db()
     .from('users')
     .insert({
@@ -47,12 +52,22 @@ export async function POST(req: Request) {
       telegram_id: tgId,
       telegram_username: tgUsername,
       referred_by: referredBy,
+      activation_required: needVerify,
     })
     .select('*')
     .single();
   if (error || !created) return bad('Не удалось создать аккаунт', 500);
 
   const u = created as User;
+  if (needVerify) {
+    // Сессию выдаём только после подтверждения кода (см. /api/auth/verify). Не ушло письмо — аккаунт не оставляем «зависшим».
+    if (!(await sendEmailCode(u.id, email))) {
+      await db().from('users').delete().eq('id', u.id);
+      return bad('Не удалось отправить письмо с кодом. Проверьте адрес и попробуйте позже', 502);
+    }
+    await notifyStaff(`👤 Новый клиент ${clientCode(u.client_no)} · ${u.name} (ждёт подтверждения почты)`, `/admin/users/${u.id}`, 'Открыть клиента');
+    return NextResponse.json({ ok: true, verify: true, email });
+  }
   await createSession(u.id);
   await notifyStaff(`👤 Новый клиент ${clientCode(u.client_no)} · ${u.name}`, `/admin/users/${u.id}`, 'Открыть клиента');
   // Welcome Case: один на пользователя (повторная выдача по тому же источнику ничего не делает). Сбой не мешает регистрации.

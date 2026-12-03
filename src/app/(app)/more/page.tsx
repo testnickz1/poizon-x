@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { MapPin, Warehouse, Wallet, Gift, Bell, Send, MessageCircle, Megaphone, ChevronRight, Shield, LogOut, Calculator, Sparkles } from 'lucide-react';
+import { MapPin, Warehouse, Wallet, Gift, Bell, Send, MessageCircle, Megaphone, ChevronRight, Shield, LogOut, Calculator, Sparkles, Mail, User as UserIcon } from 'lucide-react';
 import { hasCaseActivity } from '@/lib/cases';
 import { requireUser } from '@/lib/auth';
 import { clientCode, SUPPORT_LINK, CHANNEL } from '@/lib/config';
@@ -37,6 +37,8 @@ export default async function MorePage() {
         <Link href="/more/balance"><Wallet size={20} /><span className="grow">Баланс</span><b>{money(u.balance)}</b><ChevronRight size={18} /></Link>
         {hasCases && <Link href="/cases"><Sparkles size={20} /><span className="grow">Мои кейсы</span><ChevronRight size={18} /></Link>}
         <Link href="/more/referral"><Gift size={20} /><span className="grow">Пригласить друга</span><span className="small muted">{tier.name}</span><ChevronRight size={18} /></Link>
+        <Link href="/more/profile"><UserIcon size={20} /><span className="grow">Профиль и безопасность</span><ChevronRight size={18} /></Link>
+        <Link href="/more/email"><Mail size={20} /><span className="grow">Почта</span><span className="small muted">{u.email_verified_at ? 'подтверждена' : u.email ? 'не подтверждена' : 'не указана'}</span><ChevronRight size={18} /></Link>
         <form action={toggleNotify} style={{ display: 'contents' }}>
           <button type="submit">
             <Bell size={20} />

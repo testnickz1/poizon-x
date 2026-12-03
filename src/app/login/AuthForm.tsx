@@ -9,7 +9,7 @@ const getTg = (): Tg | undefined => (window as unknown as { Telegram?: { WebApp?
 
 async function post(url: string, body: unknown) {
   const res = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  return (await res.json().catch(() => ({ ok: false, error: 'Ошибка сети' }))) as { ok: boolean; error?: string; exists?: boolean };
+  return (await res.json().catch(() => ({ ok: false, error: 'Ошибка сети' }))) as { ok: boolean; error?: string; exists?: boolean; verify?: boolean; email?: string };
 }
 
 export default function AuthForm({ brand, prefix, manager, initialRef }: { brand: string; prefix: string; manager: string; initialRef: string }) {
@@ -24,6 +24,9 @@ export default function AuthForm({ brand, prefix, manager, initialRef }: { brand
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [agree, setAgree] = useState(false);
+  const [verifyEmail, setVerifyEmail] = useState(''); // непусто — показываем ввод кода из письма
+  const [code, setCode] = useState('');
+  const [info, setInfo] = useState('');
 
   const enter = () => {
     router.replace('/home');
@@ -72,8 +75,34 @@ export default function AuthForm({ brand, prefix, manager, initialRef }: { brand
         ? await post('/api/auth/login', { email, password, initData })
         : await post('/api/auth/register', { name, email, password, ref, initData });
     setBusy(false);
+    if (r.verify && r.email) {
+      setVerifyEmail(r.email);
+      setCode('');
+      setError('');
+      setInfo('Мы отправили код на ' + r.email);
+      return;
+    }
     if (r.ok) enter();
     else setError(r.error || 'Ошибка');
+  }
+
+  async function confirmCode(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    const r = await post('/api/auth/verify', { email: verifyEmail, code });
+    setBusy(false);
+    if (r.ok) enter();
+    else setError(r.error || 'Неверный код');
+  }
+
+  async function resendCode() {
+    setBusy(true);
+    setError('');
+    const r = await post('/api/auth/resend', { email: verifyEmail });
+    setBusy(false);
+    if (r.ok) setInfo('Код отправлен ещё раз. Проверьте почту и папку «Спам»');
+    else setError(r.error || 'Не удалось отправить код');
   }
 
   if (booting) {
@@ -82,6 +111,29 @@ export default function AuthForm({ brand, prefix, manager, initialRef }: { brand
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/logo.jpg" alt={brand} className="logo-lg" width={112} height={112} />
         <p className="muted">Загрузка…</p>
+      </div>
+    );
+  }
+
+  if (verifyEmail) {
+    return (
+      <div className="auth">
+        <div className="center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.jpg" alt={brand} className="logo-lg" width={112} height={112} />
+          <h1 style={{ marginTop: 12 }}>Подтвердите почту</h1>
+          <p className="muted small" style={{ marginTop: 6 }}>{info}</p>
+        </div>
+        {error && <div className="alert error">{error}</div>}
+        <form className="stack" onSubmit={confirmCode}>
+          <label className="field">
+            <span>Код из письма</span>
+            <input type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" placeholder="000000" required />
+          </label>
+          <button className="btn primary block" disabled={busy}>{busy ? 'Подождите…' : 'Подтвердить'}</button>
+          <button type="button" className="btn ghost block" onClick={resendCode} disabled={busy}>Отправить код ещё раз</button>
+          <button type="button" className="btn ghost block" onClick={() => { setVerifyEmail(''); setError(''); setInfo(''); }}>Назад</button>
+        </form>
       </div>
     );
   }

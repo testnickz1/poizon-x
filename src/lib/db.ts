@@ -30,5 +30,8 @@ export type User = {
   referred_by: string | null;
   referral_bonus_paid: boolean;
   notify: boolean;
+  email_verified_at: string | null; // когда подтверждена почта (null — не подтверждена)
+  deleted_at: string | null; // аккаунт «удалён» пользователем (обезличен, войти нельзя)
+  activation_required: boolean; // аккаунт создан по почте вне Telegram: войти можно только после подтверждения
   created_at: string;
 };

@@ -767,3 +767,25 @@ where c.code = 'welcome' and not exists (select 1 from reward_prizes p where p.c
 
 -- Пока идёт проверка дизайна: кейс получают только админы (один раз)
 select grant_case(id, 'welcome', 'welcome', null) from users where role = 'admin';
+
+-- ===== Подтверждение почты кодом из письма =====
+-- activation_required: аккаунт создан по почте вне Telegram, войти можно только после подтверждения.
+-- Telegram-пользователи (и все существующие) входят без подтверждения и могут подтвердить почту позже в «Ещё → Почта».
+alter table users add column if not exists email_verified_at timestamptz;
+alter table users add column if not exists activation_required boolean not null default false;
+
+create table if not exists email_codes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references users(id) on delete cascade,
+  email text not null,
+  code_hash text not null,
+  attempts int not null default 0,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists email_codes_user_idx on email_codes(user_id, created_at desc);
+alter table email_codes enable row level security;
+grant all on email_codes to service_role;
+
+-- Удаление аккаунта пользователем = обезличивание: заказы и проводки остаются для учёта
+alter table users add column if not exists deleted_at timestamptz;
