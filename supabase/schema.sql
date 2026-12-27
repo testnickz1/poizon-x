@@ -159,7 +159,7 @@ $$;
 -- Настройки по умолчанию
 insert into settings (key, value) values
   ('cny_rate', '13.5'::jsonb),
-  ('service_fee', '800'::jsonb),
+  ('service_fee', '700'::jsonb),
   ('referral_bonus', '300'::jsonb),
   ('delivery_methods', to_jsonb('Авиа — 7–12 дней, Авто — 15–25 дней'::text)),
   ('warehouse_address', to_jsonb(E'收货人: {CODE}\nТел: 13800000000\nГород, район, улица, дом, склад — {CODE}\n\nУкажите личный номер {CODE} в имени получателя и в адресе — иначе мы не сможем определить владельца посылки.'::text)),
@@ -222,7 +222,7 @@ alter table shipments
   add column if not exists category text,
   add column if not exists commission_rule_id uuid references commission_rules(id) on delete set null;
 
-insert into settings (key, value) values ('insurance_percent', '0'::jsonb) on conflict (key) do nothing;
+insert into settings (key, value) values ('insurance_percent', '4.5'::jsonb) on conflict (key) do nothing;
 
 -- ===== Виды доставки, доп. услуги, надбавки и скидки (настраиваются в админке) =====
 

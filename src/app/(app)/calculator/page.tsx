@@ -1,35 +1,54 @@
 import { requireUser } from '@/lib/auth';
-import { db } from '@/lib/db';
-import { getSettings } from '@/lib/settings';
-import type { Rule } from '@/lib/commission';
-import type { Tariff } from '@/lib/pricing';
+import { pricing } from '@/lib/quotes';
+import { money, dateRu } from '@/lib/format';
 import PriceCalculator from '@/components/PriceCalculator';
-import { Title } from '@/components/ui';
-
-export default async function CalculatorPage() {
-  await requireUser();
-  const [s, { data: rulesData }, { data: tariffsData }] = await Promise.all([
-    getSettings(),
-    db().from('commission_rules').select('*').eq('active', true).order('sort').order('min_kg'),
-    db().from('delivery_tariffs').select('*').eq('active', true).order('sort').order('name'),
-  ]);
-
-  const rules: Rule[] = (rulesData ?? []).map((r) => ({
-    id: r.id,
-    name: r.name,
-    category: r.category,
-    min_kg: Number(r.min_kg),
-    max_kg: r.max_kg == null ? null : Number(r.max_kg),
-    fee_type: r.fee_type,
-    value: Number(r.value),
-  }));
-  const tariffs: Tariff[] = (tariffsData ?? []).map((t) => ({ id: t.id, name: t.name, per_kg: Number(t.per_kg), min_cost: Number(t.min_cost) }));
-
+import PlanHistory from '@/components/PlanHistory';
+import { Flash, Title } from '@/components/ui';
+import Submit from '@/components/Submit';
+import { subscribe } from '../benefits';
+export default async function CalculatorPage({ searchParams }: { searchParams: { error?: string } }) {
+  const u = await requireUser(),
+    data = await pricing(u.id);
+  const p = data.period;
   return (
     <div className="stack">
       <Title>Калькулятор цен</Title>
-      <p className="small muted">Узнайте полную стоимость товара с доставкой до выкупа: курс, комиссия, страховка и доставка считаются по текущим тарифам.</p>
-      <PriceCalculator config={{ rate: s.cny_rate, fallbackFee: s.service_fee, insurancePct: s.insurance_percent, rules, tariffs }} />
+      <Flash error={searchParams.error} />
+      {p && (
+        <div className="card">
+          X {p.plan.code} до {dateRu(p.ends_at)} · доступно {money(p.remaining)} · доставка {money(p.plan.cap - p.used)}
+        </div>
+      )}
+      <PriceCalculator data={data} />
+      <h3>Подписки на месяц</h3>
+      <p className="small">
+        Без автопродления и переноса остатка. Льготы зависят от стоимости каждого заказа и доступного бюджета. После исчерпания
+        возможна доплата.
+      </p>
+      {data.plans.map((t) => (
+        <form action={subscribe} className="card stack" key={t.code}>
+          <h3>
+            X {t.code} · {money(t.price)}
+          </h3>
+          <p>{t.features}</p>
+          <p>
+            {t.high ? money(t.low) + ' — ' + money(t.high) : 'Любая стоимость'} · бюджет {money(t.budget)}
+          </p>
+          <p>
+            {t.code === 'LITE' ? '−40% комиссии, −25% страхового сбора' : '−100% комиссии и страхового сбора'}
+            {t.code === 'BLACK' ? ' · −10% доставки до ' + money(t.cap) : ''}
+          </p>
+          {!p && (
+            <>
+              <input type="hidden" name="request" value={crypto.randomUUID()} />
+              <input type="hidden" name="version" value={t.version} />
+              <input type="hidden" name="plan" value={t.code} />
+              <Submit confirm={'Списать ' + money(t.price) + ' за месяц X ' + t.code + '?'}>Подключить за {money(t.price)}</Submit>
+            </>
+          )}
+        </form>
+      ))}
+      <PlanHistory user={u.id} />
     </div>
   );
 }

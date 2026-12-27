@@ -12,7 +12,13 @@ export const dateRu = (d: string | Date | null | undefined) =>
 
 export const dateTimeRu = (d: string | Date | null | undefined) =>
   d
-    ? new Date(d).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' })
+    ? new Date(d).toLocaleString('ru-RU', {
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'Europe/Moscow',
+      })
     : '—';
 
 export type Tone = 'ok' | 'warn' | 'bad' | 'neutral';
@@ -54,6 +60,7 @@ export const TOPUP_STATUS: Record<string, { label: string; tone: Tone }> = {
 };
 
 export const TX_KIND: Record<string, string> = {
+  subscription: 'Подписка',
   topup: 'Пополнение',
   order: 'Оплата заказа',
   shipment: 'Оплата отправления',

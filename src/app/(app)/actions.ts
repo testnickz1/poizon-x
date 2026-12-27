@@ -4,11 +4,13 @@ import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { db } from '@/lib/db';
 import { requireUser } from '@/lib/auth';
-import { applyTx, InsufficientFunds } from '@/lib/ledger';
+import { round2 } from '@/lib/commission';
 import { fail, num, safeNext, str } from '@/lib/forms';
 import { notifyStaff } from '@/lib/notify';
 import { clientCode } from '@/lib/config';
 import { platformFromUrl, money, TOPUP_METHODS } from '@/lib/format';
+import { positions } from '@/lib/positions';
+import { pricing, calculate } from '@/lib/quotes';
 import { getDeliveryMethods } from '@/lib/settings';
 import { serviceAvailable } from '@/lib/extras';
 import { rateLimited } from '@/lib/rateLimit';
@@ -21,12 +23,32 @@ export async function createOrder(fd: FormData) {
   // Защита от заваливания менеджеров заказами: не больше 30 в час с одного аккаунта
   if (rateLimited(`order:${u.id}`, 30, 3_600_000)) fail('/orders/new', 'Слишком много заказов за час. Попробуйте позже');
   const url = str(fd, 'url');
-  const qty = Math.floor(num(fd, 'qty'));
+  const qty = num(fd, 'qty');
   const price = num(fd, 'price_cny');
   if (!/^https:\/\/\S+$/i.test(url)) fail('/orders/new', 'Ссылка должна начинаться с https://');
-  if (!Number.isFinite(qty) || qty < 1) fail('/orders/new', 'Количество — не меньше 1');
-  if (!Number.isFinite(price) || price <= 0) fail('/orders/new', 'Укажите стоимость товара за 1 шт. в юанях');
+  if (!Number.isSafeInteger(qty) || qty < 1) fail('/orders/new', 'Количество — не меньше 1');
+  if (!Number.isFinite(price) || price <= 0 || price > 999999999 || round2(price) !== price)
+    fail('/orders/new', 'Укажите стоимость товара за 1 шт.');
 
+  const currency = str(fd, 'currency') === 'RUB' ? 'RUB' : 'CNY';
+  const input = {
+    priceCny: price,
+    qty,
+    currency,
+    category: str(fd, 'category'),
+    tariffId: str(fd, 'tariffId'),
+    weightKg: num(fd, 'weight'),
+  } as const;
+  const config = await pricing(u.id);
+  if (!config.config.tariffs.some((t) => t.id === input.tariffId)) fail('/orders/new', 'Выберите тариф');
+  const others = positions(fd);
+  if (others.some((x) => !/^https:\/\/\S+$/i.test(x.url))) fail('/orders/new', 'Проверьте ссылки позиций');
+  let result;
+  try {
+    result = calculate(config, input, true, config.s.px_handling, others);
+  } catch {
+    fail('/orders/new', 'Проверьте цену, количество и вес');
+  }
   const { data, error } = await db()
     .from('orders')
     .insert({
@@ -35,7 +57,8 @@ export async function createOrder(fd: FormData) {
       platform: platformFromUrl(url),
       size: str(fd, 'size') || null,
       color: str(fd, 'color') || null,
-      client_price_cny: Math.round(price * 100) / 100,
+      client_price_cny: currency === 'CNY' ? price : null,
+      px_request: { ...input, others, rate: config.config.rate, date: new Date().toISOString(), estimated: result.e.total },
       qty,
       comment: str(fd, 'comment') || null,
     })
@@ -43,7 +66,11 @@ export async function createOrder(fd: FormData) {
     .single();
   if (error || !data) fail('/orders/new', 'Не удалось создать заказ. Попробуйте ещё раз.');
 
-  await notifyStaff(`🛒 Новый заказ #${data.no} · ${clientCode(u.client_no)} · ${u.name}\n${url}\n¥${price} × ${qty}`, `/admin/orders/${data.id}`, `Открыть заказ #${data.no}`);
+  await notifyStaff(
+    `🛒 Новый заказ #${data.no} · ${clientCode(u.client_no)} · ${u.name}\n${url}\n${currency} ${price} × ${qty}`,
+    `/admin/orders/${data.id}`,
+    `Открыть заказ #${data.no}`,
+  );
   revalidatePath('/orders');
   redirect(`/orders/${data.id}`);
 }
@@ -53,47 +80,22 @@ export async function payOrder(fd: FormData) {
   const id = str(fd, 'id');
   const back = `/orders/${id}`;
 
-  // Сначала атомарно захватываем заказ: второй клик не найдёт status='priced'.
-  // Сумма с экрана (expected) должна совпасть с текущей ценой: если менеджер успел пересчитать, клиент платит только за то, что видел.
-  const expected = num(fd, 'expected');
-  let claim = db()
-    .from('orders')
-    .update({ status: 'paid', updated_at: new Date().toISOString() })
-    .eq('id', id)
-    .eq('user_id', u.id)
-    .eq('status', 'priced');
-  if (Number.isFinite(expected)) claim = claim.eq('total_rub', expected);
-  const { data: o } = await claim.select('id,no,total_rub').maybeSingle();
-  if (!o) {
-    // Повторный клик по уже оплаченному заказу — не ошибка, просто показываем заказ
-    const { data: cur } = await db().from('orders').select('status').eq('id', id).eq('user_id', u.id).maybeSingle();
-    if (cur && ['paid', 'purchased', 'to_warehouse', 'at_warehouse'].includes(cur.status)) redirect(back);
-    if (cur?.status === 'priced') fail(back, 'Стоимость заказа изменилась. Обновите страницу и проверьте цену');
-    fail(back, 'Заказ недоступен для оплаты');
-  }
-
-  const total = Number(o.total_rub);
-  const revert = () =>
-    db().from('orders').update({ status: 'priced', updated_at: new Date().toISOString() }).eq('id', id).eq('status', 'paid');
-
-  if (!(total > 0)) {
-    await revert();
-    fail(back, 'Стоимость заказа ещё не рассчитана');
-  }
-
-  try {
-    await applyTx(u.id, -total, 'order', `Оплата заказа #${o.no}`, o.id, u.id);
-  } catch (e) {
-    await revert();
-    if (e instanceof InsufficientFunds) {
-      const { data: fresh } = await db().from('users').select('balance').eq('id', u.id).single();
-      const diff = Math.max(0, total - Number(fresh?.balance ?? 0));
-      fail(back, `Недостаточно средств. Пополните баланс на ${money(diff)}`);
+  const { error, data } = await db().rpc('px_pay', {
+    who: u.id,
+    ref_id: id,
+    shipping: false,
+    expected: num(fd, 'expected'),
+    revision: str(fd, 'revision'),
+  });
+  if (error) {
+    if (error.message.includes('STALE')) {
+      await notifyStaff('Изменились условия расчёта. Нужен новый расчёт', '/admin' + back, 'Пересчитать');
+      fail(back, 'Цена или льготы изменились. Запрошен перерасчёт.');
     }
-    fail(back, 'Не удалось списать оплату. Попробуйте позже.');
+    fail(back, error.message.includes('INSUFFICIENT') ? 'Недостаточно средств на балансе' : 'Не удалось провести оплату');
   }
-
-  await notifyStaff(`💰 Заказ #${o.no} оплачен · ${clientCode(u.client_no)} · ${money(total)}`, `/admin/orders/${o.id}`, `Открыть заказ #${o.no}`);
+  if (data)
+    await notifyStaff('Оплачено · ' + clientCode(u.client_no) + ' · ' + money(num(fd, 'expected')), '/admin' + back, 'Открыть');
   revalidatePath('/orders');
   revalidatePath(back);
   revalidatePath('/home');
@@ -130,11 +132,18 @@ export async function createShipment(fd: FormData) {
   if (!addr) fail('/shipments/new', 'Адрес не найден');
 
   const methods = (await getDeliveryMethods()).map((m) => m.name);
-  if (methods.length > 0 && !methods.includes(method)) fail('/shipments/new', 'Выберите вид доставки');
+  if (!methods.includes(method)) fail('/shipments/new', 'Выберите вид доставки');
 
   // Услуги, которые клиент отметил при оформлении: только активные, доступные клиенту и подходящие к виду доставки
   const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  const askedIds = Array.from(new Set(fd.getAll('service').map(String).filter((x) => uuidRe.test(x)))).slice(0, 30);
+  const askedIds = Array.from(
+    new Set(
+      fd
+        .getAll('service')
+        .map(String)
+        .filter((x) => uuidRe.test(x)),
+    ),
+  ).slice(0, 30);
   let requestedServices: string[] = [];
   if (askedIds.length > 0) {
     const { data: svcs } = await db()
@@ -143,13 +152,21 @@ export async function createShipment(fd: FormData) {
       .in('id', askedIds)
       .eq('active', true)
       .eq('client_choice', true);
-    requestedServices = (svcs ?? []).filter((x) => serviceAvailable({ methods: x.methods ?? [], categories: [], active: true }, method, '')).map((x) => x.id);
+    requestedServices = (svcs ?? [])
+      .filter((x) => serviceAvailable({ methods: x.methods ?? [], categories: [], active: true }, method, ''))
+      .map((x) => x.id);
   }
 
   const addressText = `${addr.recipient}, ${addr.phone}, ${addr.city}, ${addr.address}`;
   const { data: sh, error } = await db()
     .from('shipments')
-    .insert({ user_id: u.id, address_text: addressText, method: method || null, comment: str(fd, 'comment') || null, requested_services: requestedServices })
+    .insert({
+      user_id: u.id,
+      address_text: addressText,
+      method: method || null,
+      comment: str(fd, 'comment') || null,
+      requested_services: requestedServices,
+    })
     .select('id,no')
     .single();
   if (error || !sh) fail('/shipments/new', 'Не удалось создать отправление');
@@ -167,7 +184,11 @@ export async function createShipment(fd: FormData) {
     fail('/shipments/new', 'Выбранные посылки недоступны для отправки');
   }
 
-  await notifyStaff(`🚚 Новое отправление #${sh.no} · ${clientCode(u.client_no)} · ${u.name} · посылок: ${taken.length}`, `/admin/shipments/${sh.id}`, `Открыть отправление #${sh.no}`);
+  await notifyStaff(
+    `🚚 Новое отправление #${sh.no} · ${clientCode(u.client_no)} · ${u.name} · посылок: ${taken.length}`,
+    `/admin/shipments/${sh.id}`,
+    `Открыть отправление #${sh.no}`,
+  );
   revalidatePath('/shipments');
   revalidatePath('/warehouse');
   redirect(`/shipments/${sh.id}`);
@@ -178,45 +199,22 @@ export async function payShipment(fd: FormData) {
   const id = str(fd, 'id');
   const back = `/shipments/${id}`;
 
-  // Сумма с экрана (expected) должна совпасть с текущей ценой: если менеджер успел пересчитать, клиент платит только за то, что видел
-  const expected = num(fd, 'expected');
-  let claim = db()
-    .from('shipments')
-    .update({ status: 'paid', updated_at: new Date().toISOString() })
-    .eq('id', id)
-    .eq('user_id', u.id)
-    .eq('status', 'priced');
-  if (Number.isFinite(expected)) claim = claim.eq('cost_rub', expected);
-  const { data: s } = await claim.select('id,no,cost_rub').maybeSingle();
-  if (!s) {
-    const { data: cur } = await db().from('shipments').select('status').eq('id', id).eq('user_id', u.id).maybeSingle();
-    if (cur && ['paid', 'sent', 'in_transit', 'arrived', 'delivered'].includes(cur.status)) redirect(back);
-    if (cur?.status === 'priced') fail(back, 'Стоимость отправления изменилась. Обновите страницу и проверьте цену');
-    fail(back, 'Отправление недоступно для оплаты');
-  }
-
-  const cost = Number(s.cost_rub);
-  const revert = () =>
-    db().from('shipments').update({ status: 'priced', updated_at: new Date().toISOString() }).eq('id', id).eq('status', 'paid');
-
-  if (!(cost > 0)) {
-    await revert();
-    fail(back, 'Стоимость отправления ещё не рассчитана');
-  }
-
-  try {
-    await applyTx(u.id, -cost, 'shipment', `Оплата отправления #${s.no}`, s.id, u.id);
-  } catch (e) {
-    await revert();
-    if (e instanceof InsufficientFunds) {
-      const { data: fresh } = await db().from('users').select('balance').eq('id', u.id).single();
-      const diff = Math.max(0, cost - Number(fresh?.balance ?? 0));
-      fail(back, `Недостаточно средств. Пополните баланс на ${money(diff)}`);
+  const { error, data } = await db().rpc('px_pay', {
+    who: u.id,
+    ref_id: id,
+    shipping: true,
+    expected: num(fd, 'expected'),
+    revision: str(fd, 'revision'),
+  });
+  if (error) {
+    if (error.message.includes('STALE')) {
+      await notifyStaff('Изменились условия расчёта. Нужен новый расчёт', '/admin' + back, 'Пересчитать');
+      fail(back, 'Цена или льготы изменились. Запрошен перерасчёт.');
     }
-    fail(back, 'Не удалось списать оплату. Попробуйте позже.');
+    fail(back, error.message.includes('INSUFFICIENT') ? 'Недостаточно средств на балансе' : 'Не удалось провести оплату');
   }
-
-  await notifyStaff(`💰 Отправление #${s.no} оплачено · ${clientCode(u.client_no)} · ${money(cost)}`, `/admin/shipments/${s.id}`, `Открыть отправление #${s.no}`);
+  if (data)
+    await notifyStaff('Оплачено · ' + clientCode(u.client_no) + ' · ' + money(num(fd, 'expected')), '/admin' + back, 'Открыть');
   revalidatePath('/shipments');
   revalidatePath(back);
   redirect(back);
@@ -273,11 +271,22 @@ export async function openCaseAction(grantId: string): Promise<OpenCaseResult> {
     console.error('open_case failed', error);
     return { ok: false, error: 'Не удалось открыть кейс. Попробуйте ещё раз' };
   }
-  const r = data as { ok?: boolean; error?: string; name: string; kind: string; amount: number; chance: number; perk_days: number } | null;
+  const r = data as {
+    ok?: boolean;
+    error?: string;
+    name: string;
+    kind: string;
+    amount: number;
+    chance: number;
+    perk_days: number;
+  } | null;
   if (!r || !r.ok) return { ok: false, error: CASE_ERRORS[r?.error ?? ''] ?? 'Не удалось открыть кейс' };
 
   // Страницы не обновляем здесь: иначе кейс исчез бы посреди анимации. Клиент вызовет router.refresh() после показа приза.
-  return { ok: true, prize: { name: r.name, kind: r.kind, amount: Number(r.amount), chance: Number(r.chance), perkDays: Number(r.perk_days) } };
+  return {
+    ok: true,
+    prize: { name: r.name, kind: r.kind, amount: Number(r.amount), chance: Number(r.chance), perkDays: Number(r.perk_days) },
+  };
 }
 
 /* ---------------- Адреса, уведомления, пополнение ---------------- */
@@ -288,7 +297,9 @@ export async function addAddress(fd: FormData) {
   const here = next ? `/more/addresses?next=${encodeURIComponent(next)}` : '/more/addresses';
   const row = { recipient: str(fd, 'recipient'), phone: str(fd, 'phone'), city: str(fd, 'city'), address: str(fd, 'address') };
   if (!row.recipient || !row.phone || !row.city || !row.address) fail(here, 'Заполните все поля адреса');
-  await db().from('addresses').insert({ ...row, user_id: u.id });
+  await db()
+    .from('addresses')
+    .insert({ ...row, user_id: u.id });
   revalidatePath('/more/addresses');
   redirect(next || '/more/addresses');
 }
@@ -315,8 +326,14 @@ export async function createTopup(fd: FormData) {
   const method = str(fd, 'method');
   if (!Number.isFinite(amount) || amount < 100) fail('/more/balance', 'Минимальная сумма пополнения — 100 ₽');
   if (!TOPUP_METHODS.includes(method)) fail('/more/balance', 'Выберите способ оплаты');
-  await db().from('topups').insert({ user_id: u.id, amount, method, comment: str(fd, 'comment') || null });
-  await notifyStaff(`💳 Заявка на пополнение ${money(amount)} · ${clientCode(u.client_no)} · ${u.name} · ${method}`, '/admin/topups', 'Открыть пополнения');
+  await db()
+    .from('topups')
+    .insert({ user_id: u.id, amount, method, comment: str(fd, 'comment') || null });
+  await notifyStaff(
+    `💳 Заявка на пополнение ${money(amount)} · ${clientCode(u.client_no)} · ${u.name} · ${method}`,
+    '/admin/topups',
+    'Открыть пополнения',
+  );
   revalidatePath('/more/balance');
   redirect('/more/balance?ok=1');
 }

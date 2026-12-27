@@ -1,3 +1,4 @@
+import { membership } from '@/lib/quotes';
 import Link from 'next/link';
 import { Package } from 'lucide-react';
 import { requireUser } from '@/lib/auth';
@@ -17,6 +18,8 @@ export default async function NewShipmentPage({ searchParams }: { searchParams: 
     getDeliveryMethods(),
     db().from('extra_services').select('*').eq('active', true).eq('client_choice', true).order('sort').order('name'),
   ]);
+  const period = await membership(u.id);
+  const included = new Set(servicesData?.filter((x) => period && x.included?.includes(period.plan.code)).map((x) => x.id));
   const services: ExtraService[] = (servicesData ?? []).map((x) => ({
     id: x.id,
     name: x.name,
@@ -32,7 +35,13 @@ export default async function NewShipmentPage({ searchParams }: { searchParams: 
     return (
       <>
         <Title>Отправить</Title>
-        <Empty icon={<Package />} title="На складе пока пусто" text="Когда товары придут на склад, их можно будет отправить" href="/warehouse" action="Перейти на склад" />
+        <Empty
+          icon={<Package />}
+          title="На складе пока пусто"
+          text="Когда товары придут на склад, их можно будет отправить"
+          href="/warehouse"
+          action="Перейти на склад"
+        />
       </>
     );
   }
@@ -51,7 +60,11 @@ export default async function NewShipmentPage({ searchParams }: { searchParams: 
             <label key={p.id} className="check">
               <input type="checkbox" name="parcel" value={p.id} defaultChecked />
               <span>
-                {p.title || 'Посылка'} <span className="muted small">#{p.no}{p.weight_kg != null ? ` · ${kg(p.weight_kg)}` : ''}</span>
+                {p.title || 'Посылка'}{' '}
+                <span className="muted small">
+                  #{p.no}
+                  {p.weight_kg != null ? ` · ${kg(p.weight_kg)}` : ''}
+                </span>
               </span>
             </label>
           ))}
@@ -66,11 +79,15 @@ export default async function NewShipmentPage({ searchParams }: { searchParams: 
               <span>
                 {a.recipient}, {a.phone}
                 <br />
-                <span className="muted small">{a.city}, {a.address}</span>
+                <span className="muted small">
+                  {a.city}, {a.address}
+                </span>
               </span>
             </label>
           ))}
-          <Link href={`/more/addresses?next=${nextUrl}`} className="btn sm">+ Добавить адрес</Link>
+          <Link href={`/more/addresses?next=${nextUrl}`} className="btn sm">
+            + Добавить адрес
+          </Link>
         </div>
 
         {methods.length > 0 && (
@@ -98,12 +115,16 @@ export default async function NewShipmentPage({ searchParams }: { searchParams: 
         {services.length > 0 && (
           <div className="card stack">
             <h3>Дополнительные услуги</h3>
-            <p className="small muted">Отметьте, что нужно. Итоговую стоимость менеджер посчитает после взвешивания и пришлёт вам.</p>
+            <p className="small muted">
+              Внешняя обратная пересылка оплачивается отдельно по согласованию. Отметьте, что нужно. Итоговую стоимость менеджер
+              посчитает после взвешивания и пришлёт вам.
+            </p>
             {services.map((sv) => (
               <label key={sv.id} className="check">
                 <input type="checkbox" name="service" value={sv.id} />
                 <span>
-                  {sv.name} <span className="muted small">· {serviceValueLabel(sv)}</span>
+                  {sv.name}{' '}
+                  <span className="muted small">· {included.has(sv.id) ? 'Включено в подписку' : serviceValueLabel(sv)}</span>
                   {sv.methods.length > 0 ? <span className="muted small"> · только: {sv.methods.join(', ')}</span> : null}
                   {sv.description ? (
                     <>

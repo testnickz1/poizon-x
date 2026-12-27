@@ -1,3 +1,4 @@
+import { shipmentContext, membership } from '@/lib/quotes';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { db, User } from '@/lib/db';
@@ -14,26 +15,42 @@ import { loadUsablePerks } from '@/lib/cases';
 import { isPerkLine, PERK_LABEL } from '@/lib/perks';
 import { Badge, Flash, KV, Photos, Title } from '@/components/ui';
 
-export default async function AdminShipment({ params, searchParams }: { params: { id: string }; searchParams: { error?: string; ok?: string } }) {
+export default async function AdminShipment({
+  params,
+  searchParams,
+}: {
+  params: { id: string };
+  searchParams: { error?: string; ok?: string };
+}) {
   await requireStaff();
   const { data: s } = await db().from('shipments').select('*').eq('id', params.id).maybeSingle();
   if (!s) notFound();
-  const [{ data: user }, { data: parcels }, { data: rulesData }, settings, { data: tariffsData }, { data: servicesData }, { data: surchargesData }, { data: linesData }] = await Promise.all([
+  const [
+    { data: user },
+    { data: parcels },
+    { data: rulesData },
+    settings,
+    { data: tariffsData },
+    { data: servicesData },
+    { data: surchargesData },
+    { data: linesData },
+  ] = await Promise.all([
     db().from('users').select('*').eq('id', s.user_id).single(),
     db().from('parcels').select('id,no,title,weight_kg,photo_urls,order_id').eq('shipment_id', s.id),
     db().from('commission_rules').select('*').eq('active', true).order('sort').order('min_kg'),
     getSettings(),
-    db().from('delivery_tariffs').select('name,per_kg,min_cost').eq('active', true),
+    db().from('delivery_tariffs').select('name,per_kg,min_cost,client_rub').eq('active', true),
     db().from('extra_services').select('*').eq('active', true).order('sort').order('name'),
     db().from('surcharge_rules').select('*').eq('active', true).order('sort').order('name'),
     db().from('shipment_lines').select('kind,ref_id,name,amount,note').eq('shipment_id', s.id).order('created_at'),
   ]);
+  const period = await membership(s.user_id);
   const services: ExtraService[] = (servicesData ?? []).map((x) => ({
     id: x.id,
     name: x.name,
     description: x.description ?? null,
     calc_type: x.calc_type,
-    value: Number(x.value),
+    value: period && x.included?.includes(period.plan.code) ? 0 : Number(x.value),
     methods: x.methods ?? [],
     categories: x.categories ?? [],
     client_choice: !!x.client_choice,
@@ -51,13 +68,22 @@ export default async function AdminShipment({ params, searchParams }: { params: 
     max_kg: x.max_kg == null ? null : Number(x.max_kg),
     auto_apply: !!x.auto_apply,
   }));
-  const savedLines: Line[] = (linesData ?? []).map((l) => ({ kind: l.kind, ref_id: l.ref_id ?? null, name: l.name, amount: Number(l.amount), note: l.note ?? null }));
+  const savedLines: Line[] = (linesData ?? []).map((l) => ({
+    kind: l.kind,
+    ref_id: l.ref_id ?? null,
+    name: l.name,
+    amount: Number(l.amount),
+    note: l.note ?? null,
+  }));
   const requestedNames = services.filter((x) => (s.requested_services ?? []).includes(x.id)).map((x) => x.name);
   // Призы клиента из кейсов: применяются к расчёту автоматически (строки призов в форме не редактируются)
   const perks = await loadUsablePerks(s.user_id, s.id);
-  const calcLines = savedLines.filter((l) => !isPerkLine(l));
+  const calcLines = savedLines.filter((l) => !isPerkLine(l) && l.name !== 'X BLACK · доставка');
   // Тариф доставки по способу, который выбрал клиент (совпадение названия)
-  const tariffRow = (tariffsData ?? []).find((t) => t.name.trim() === (s.method ?? '').trim());
+  const { goodsRub, serviceBase, onlyModern, modern } = parcels?.length
+    ? await shipmentContext(s.id)
+    : { goodsRub: 0, serviceBase: 0, onlyModern: false, modern: [] };
+  const tariffRow = (tariffsData ?? []).find((t) => (!modern.length || t.client_rub) && t.name.trim() === (s.method ?? '').trim());
   const tariff = tariffRow ? { name: tariffRow.name, per_kg: Number(tariffRow.per_kg), min_cost: Number(tariffRow.min_cost) } : null;
   const u = user as User;
   const rules: Rule[] = (rulesData ?? []).map((r) => ({
@@ -70,16 +96,6 @@ export default async function AdminShipment({ params, searchParams }: { params: 
     value: Number(r.value),
   }));
   // Стоимость товара в рублях по заказам, из которых собраны посылки (для процентной комиссии и страховки)
-  const orderIds = (parcels ?? []).map((p) => p.order_id).filter(Boolean);
-  const { data: orders } = orderIds.length
-    ? await db().from('orders').select('price_cny,qty,rate,total_rub').in('id', orderIds)
-    : { data: [] as { price_cny: number | null; qty: number; rate: number | null; total_rub: number | null }[] };
-  const goodsRub = Math.round(
-    (orders ?? []).reduce(
-      (a, o) => a + (o.price_cny != null && o.rate != null ? Number(o.price_cny) * o.qty * Number(o.rate) : Number(o.total_rub) || 0),
-      0,
-    ),
-  );
   const st = SHIPMENT_STATUS[s.status];
   const total = (parcels ?? []).reduce((a, p) => a + (Number(p.weight_kg) || 0), 0);
   const canCalc = s.status === 'requested' || s.status === 'priced';
@@ -92,20 +108,33 @@ export default async function AdminShipment({ params, searchParams }: { params: 
 
       <div className="grid-2">
         <div className="card">
-          <KV k="Клиент"><Link href={`/admin/users/${u.id}`} style={{ color: 'var(--accent)' }}>{clientCode(u.client_no)} · {u.name}</Link></KV>
+          <KV k="Клиент">
+            <Link href={`/admin/users/${u.id}`} style={{ color: 'var(--accent)' }}>
+              {clientCode(u.client_no)} · {u.name}
+            </Link>
+          </KV>
           <KV k="Баланс клиента">{money(u.balance)}</KV>
           <KV k="Способ">{s.method || '—'}</KV>
           {requestedNames.length > 0 && <KV k="Услуги, выбранные клиентом">{requestedNames.join(', ')}</KV>}
           {perks.length > 0 && (
             <KV k="🎁 Призы клиента">
-              {perks.map((p) => `${PERK_LABEL[p.kind]}${p.kind === 'free_delivery' && p.params?.max_kg ? ` (до ${p.params.max_kg} кг)` : ''}`).join(', ')} · применятся при расчёте
+              {perks
+                .map(
+                  (p) => `${PERK_LABEL[p.kind]}${p.kind === 'free_delivery' && p.params?.max_kg ? ` (до ${p.params.max_kg} кг)` : ''}`,
+                )
+                .join(', ')}{' '}
+              · применятся при расчёте
             </KV>
           )}
           <KV k="Создано">{dateRu(s.created_at)}</KV>
           <KV k="Вес (клиентский итог)">{kg(total)}</KV>
           <KV k="Вес после упаковки">{s.weight_kg != null ? kg(s.weight_kg) : '—'}</KV>
           {savedLines.map((l, i) => (
-            <KV key={i} k={l.name}>{l.amount < 0 ? '−' : '+'}{money(Math.abs(l.amount))}{l.note ? ` · ${l.note}` : ''}</KV>
+            <KV key={i} k={l.name}>
+              {l.amount < 0 ? '−' : '+'}
+              {money(Math.abs(l.amount))}
+              {l.note ? ` · ${l.note}` : ''}
+            </KV>
           ))}
           <KV k="Стоимость">{s.cost_rub != null ? money(s.cost_rub) : '—'}</KV>
           <KV k="Трек">{s.track || '—'}</KV>
@@ -113,7 +142,11 @@ export default async function AdminShipment({ params, searchParams }: { params: 
         <div className="card">
           <div className="small muted">Адрес</div>
           <p>{s.address_text}</p>
-          {s.comment && <p className="small muted" style={{ marginTop: 8 }}>Комментарий: {s.comment}</p>}
+          {s.comment && (
+            <p className="small muted" style={{ marginTop: 8 }}>
+              Комментарий: {s.comment}
+            </p>
+          )}
         </div>
       </div>
 
@@ -121,7 +154,12 @@ export default async function AdminShipment({ params, searchParams }: { params: 
         <h3>Посылки</h3>
         {(parcels ?? []).map((p) => (
           <div key={p.id} style={{ marginTop: 10 }}>
-            <div className="row between"><span>#{p.no} · {p.title || 'Посылка'}</span><span className="muted small">{p.weight_kg != null ? kg(p.weight_kg) : '—'}</span></div>
+            <div className="row between">
+              <span>
+                #{p.no} · {p.title || 'Посылка'}
+              </span>
+              <span className="muted small">{p.weight_kg != null ? kg(p.weight_kg) : '—'}</span>
+            </div>
             <Photos urls={p.photo_urls} />
           </div>
         ))}
@@ -130,10 +168,14 @@ export default async function AdminShipment({ params, searchParams }: { params: 
 
       {canCalc && (
         <ShipmentCalc
+          prepaid={onlyModern}
+          regulated={modern.length > 0}
           action={calcShipment}
           shipmentId={s.id}
           rules={rules}
           goodsRub={goodsRub}
+          serviceBase={serviceBase}
+          black={period && modern.some((x) => x.px_quote.period === period.id && x.px_quote.eligible) ? period : null}
           defaultWeight={Number(s.weight_kg ?? total) || 0}
           insurancePct={settings.insurance_percent}
           fallbackFee={settings.service_fee}
@@ -162,15 +204,29 @@ export default async function AdminShipment({ params, searchParams }: { params: 
           <input type="hidden" name="id" value={s.id} />
           <div className="inline-form">
             <label className="field">
-              <span>Новый статус</span>
+              <span>Расход бюджета при отмене, ₽</span>
+              <input name="incurred" type="number" step=".01" min="0" defaultValue="0" />
+            </label>
+            <label className="field">
+              <span>Статус</span>
               <select name="status" defaultValue={s.status}>
-                {Object.entries(SHIPMENT_STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+                {Object.entries(SHIPMENT_STATUS).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v.label}
+                  </option>
+                ))}
               </select>
             </label>
-            <label className="field"><span>Трек (пусто — создастся сам)</span><input type="text" name="track" defaultValue={s.track ?? ''} placeholder="Сгенерируется автоматически" /></label>
+            <label className="field">
+              <span>Трек (пусто — создастся сам)</span>
+              <input type="text" name="track" defaultValue={s.track ?? ''} placeholder="Сгенерируется автоматически" />
+            </label>
           </div>
           <Submit>Сохранить статус и уведомить</Submit>
-          <p className="xs muted">«Получено» начислит кешбэк, вес и реферальный бонус (один раз). «Отменено» вернёт деньги, если отправление оплачено, и вернёт посылки на склад.</p>
+          <p className="xs muted">
+            «Получено» начислит кешбэк, вес и реферальный бонус (один раз). «Отменено» вернёт деньги, если отправление оплачено, и
+            вернёт посылки на склад.
+          </p>
         </form>
       )}
     </div>

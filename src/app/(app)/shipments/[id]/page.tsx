@@ -12,11 +12,22 @@ export default async function ShipmentPage({ params, searchParams }: { params: {
   const u = await requireUser();
   const { data: s } = await db().from('shipments').select('*').eq('id', params.id).eq('user_id', u.id).maybeSingle();
   if (!s) notFound();
-  const { data: parcels } = await db().from('parcels').select('id,no,title,weight_kg,photo_urls').eq('shipment_id', s.id).eq('user_id', u.id);
+  const { data: parcels } = await db()
+    .from('parcels')
+    .select('id,no,title,weight_kg,photo_urls')
+    .eq('shipment_id', s.id)
+    .eq('user_id', u.id);
   // Подробный чек: услуги, надбавки и скидки, сохранённые при расчёте
-  const { data: lines } = await db().from('shipment_lines').select('kind,name,amount,note').eq('shipment_id', s.id).order('created_at');
+  const { data: lines } = await db()
+    .from('shipment_lines')
+    .select('kind,name,amount,note')
+    .eq('shipment_id', s.id)
+    .order('created_at');
   const asked: string[] = s.requested_services ?? [];
-  const { data: askedSvcs } = asked.length > 0 && s.status === 'requested' ? await db().from('extra_services').select('name').in('id', asked) : { data: [] as { name: string }[] };
+  const { data: askedSvcs } =
+    asked.length > 0 && s.status === 'requested'
+      ? await db().from('extra_services').select('name').in('id', asked)
+      : { data: [] as { name: string }[] };
   const st = SHIPMENT_STATUS[s.status];
   const steps = SHIPMENT_FLOW.map((k) => ({ key: k, label: SHIPMENT_STATUS[k].label }));
 
@@ -34,7 +45,8 @@ export default async function ShipmentPage({ params, searchParams }: { params: {
         {s.commission_rub != null && Number(s.commission_rub) > 0 && <KV k="Комиссия">{money(s.commission_rub)}</KV>}
         {(lines ?? []).map((l, i) => (
           <KV key={i} k={l.name}>
-            {Number(l.amount) < 0 ? '−' : '+'}{money(Math.abs(Number(l.amount)))}
+            {Number(l.amount) < 0 ? '−' : '+'}
+            {money(Math.abs(Number(l.amount)))}
             {l.note ? <span className="muted small"> · {l.note}</span> : null}
           </KV>
         ))}
@@ -48,17 +60,30 @@ export default async function ShipmentPage({ params, searchParams }: { params: {
             </span>
           </div>
         )}
-        <div className="small muted" style={{ marginTop: 8 }}>Адрес: {s.address_text}</div>
+        <div className="small muted" style={{ marginTop: 8 }}>
+          Адрес: {s.address_text}
+        </div>
         {s.comment && <div className="small muted">Комментарий: {s.comment}</div>}
       </div>
 
       {s.status === 'priced' && (
         <form action={payShipment} className="card stack">
           <input type="hidden" name="id" value={s.id} />
+          {s.px_quote && (
+            <p>
+              Фактический вес {s.weight_kg} кг.{' '}
+              {s.px_quote.delta == null ? 'Предварительная доставка не определена' : 'Изменение доставки ' + money(s.px_quote.delta)}.
+              Подтвердите итог перед оплатой.
+            </p>
+          )}
+          <input type="hidden" name="revision" value={s.px_quote?.version ?? ''} />
           <input type="hidden" name="expected" value={String(s.cost_rub)} />
           <Submit confirm={`Списать ${money(s.cost_rub)} с баланса?`}>Оплатить {money(s.cost_rub)} с баланса</Submit>
           <div className="small muted center">
-            На балансе {money(u.balance)} · <Link href="/more/balance" style={{ color: 'var(--accent)' }}>Пополнить</Link>
+            На балансе {money(u.balance)} ·{' '}
+            <Link href="/more/balance" style={{ color: 'var(--accent)' }}>
+              Пополнить
+            </Link>
           </div>
         </form>
       )}
@@ -69,7 +94,9 @@ export default async function ShipmentPage({ params, searchParams }: { params: {
         {(parcels ?? []).map((p) => (
           <div key={p.id} style={{ marginTop: 10 }}>
             <div className="row between">
-              <span>{p.title || 'Посылка'} <span className="muted small">#{p.no}</span></span>
+              <span>
+                {p.title || 'Посылка'} <span className="muted small">#{p.no}</span>
+              </span>
               {p.weight_kg != null && <span className="small muted">{kg(p.weight_kg)}</span>}
             </div>
             <Photos urls={p.photo_urls} />
@@ -87,7 +114,9 @@ export default async function ShipmentPage({ params, searchParams }: { params: {
       {(s.status === 'requested' || s.status === 'priced') && (
         <form action={cancelShipment}>
           <input type="hidden" name="id" value={s.id} />
-          <Submit className="btn danger block" confirm="Отменить отправление? Посылки вернутся на склад.">Отменить отправление</Submit>
+          <Submit className="btn danger block" confirm="Отменить отправление? Посылки вернутся на склад.">
+            Отменить отправление
+          </Submit>
         </form>
       )}
     </div>

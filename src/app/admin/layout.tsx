@@ -26,6 +26,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     { href: '/admin/parcels', label: 'Склад', badge: parcelsTodo },
     { href: '/admin/shipments', label: 'Отправления', badge: shipmentsTodo },
     { href: '/admin/topups', label: 'Пополнения', badge: topupsTodo },
+    { href: '/admin/catalog', label: 'Модели' },
     { href: '/admin/users', label: 'Клиенты' },
     ...(u.role === 'admin'
       ? [
@@ -41,7 +42,9 @@ export default async function AdminLayout({ children }: { children: React.ReactN
         <h1>{BRAND} · админка</h1>
         <div className="small muted">
           {u.name} · {ROLE_LABEL[u.role]} ·{' '}
-          <Link href="/home" style={{ color: 'var(--accent)' }}>в приложение</Link>
+          <Link href="/home" style={{ color: 'var(--accent)' }}>
+            в приложение
+          </Link>
         </div>
       </div>
       <AdminNav items={items} />

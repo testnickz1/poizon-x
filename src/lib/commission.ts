@@ -10,6 +10,8 @@ export type Rule = {
   max_kg?: number | null;
   fee_type: FeeType;
   value: number;
+  minimum?: number;
+  unit?: 'order' | 'line' | 'item';
   active?: boolean;
   sort?: number;
 };
@@ -20,7 +22,8 @@ export const FEE_TYPES: { key: FeeType; label: string }[] = [
   { key: 'per_kg', label: '₽ за 1 кг' },
 ];
 
-export const round2 = (n: number) => Math.round(n * 100) / 100;
+import { product, round2, amount } from './moneyMath';
+export { round2 };
 
 const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
 
@@ -43,11 +46,13 @@ export function matchRules(rules: Rule[], category: string): Rule[] {
 }
 
 /** Сумма комиссии по правилу. goodsRub — стоимость товара в рублях (для процентных правил). */
-export function ruleFee(rule: Rule, weight: number, goodsRub: number): number {
-  const v = Number(rule.value);
-  if (rule.fee_type === 'percent') return round2((goodsRub * v) / 100);
-  if (rule.fee_type === 'per_kg') return round2(v * weight);
-  return round2(v);
+export function ruleFee(rule: Rule, weight: number, goodsRub: number, qty = 1): number {
+  const v = amount(Number(rule.value)),
+    n = rule.unit === 'item' ? qty : 1;
+  if (!Number.isSafeInteger(n) || n < 1) throw Error('Количество');
+  const value =
+    rule.fee_type === 'percent' ? product(goodsRub, v, 0.01) : rule.fee_type === 'per_kg' ? product(v, amount(weight)) : product(v, n);
+  return Math.max(value, product(amount(Number(rule.minimum ?? 0)), n));
 }
 
 export function ruleValueLabel(r: Pick<Rule, 'fee_type' | 'value'>): string {

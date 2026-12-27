@@ -1,4 +1,8 @@
 'use server';
+import { positions } from '@/lib/positions';
+import { pricing, calculate, lockInfo, membership, shipmentContext } from '@/lib/quotes';
+import { shippingDiscount } from '@/lib/benefits';
+import { deliveryCost } from '@/lib/pricing';
 
 import { randomUUID } from 'crypto';
 import { revalidatePath } from 'next/cache';
@@ -14,16 +18,8 @@ import { parseClientCode, clientCode, PREFIX } from '@/lib/config';
 import { generateTrack } from '@/lib/track';
 import { verifyLines } from '@/lib/verifyLines';
 import { isPerkLine, perkLinesFor } from '@/lib/perks';
-import { grantCase, loadUsablePerks, releasePerks } from '@/lib/cases';
-import {
-  sanitizeLines,
-  sumLines,
-  splitList,
-  type CalcContext,
-  type ExtraService,
-  type Line,
-  type SurchargeRule,
-} from '@/lib/extras';
+import { grantCase, loadUsablePerks } from '@/lib/cases';
+import { sanitizeLines, sumLines, splitList, type CalcContext, type ExtraService, type Line, type SurchargeRule } from '@/lib/extras';
 
 const now = () => new Date().toISOString();
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -42,25 +38,92 @@ export async function calcOrder(fd: FormData) {
   const staff = await requireStaff();
   const id = str(fd, 'id');
   const back = `/admin/orders/${id}`;
-  const price = num(fd, 'price_cny');
-  const rate = num(fd, 'rate');
-  const title = str(fd, 'title');
-  if (!(price > 0)) fail(back, 'Укажите цену за штуку в ¥');
-  if (!(rate > 0)) fail(back, 'Укажите курс');
-
-  const { data: o } = await db().from('orders').select('id,no,user_id,qty,status').eq('id', id).maybeSingle();
-  if (!o) fail(back, 'Заказ не найден');
-  if (o.status !== 'new' && o.status !== 'priced') fail(back, 'Заказ уже оплачен — пересчитать нельзя');
-
-  // Только стоимость товара. Комиссия, страховка и доставка добавляются позже — при расчёте отправления.
-  const total = round2(price * o.qty * rate);
+  const { data: o } = await db().from('orders').select('*').eq('id', id).maybeSingle();
+  if (!o || !['new', 'priced'].includes(o.status)) fail(back, 'Заказ недоступен для расчёта');
+  const data = await pricing(o.user_id);
+  const req = o.px_request;
+  const { data: v } =
+    req && str(fd, 'variant_id')
+      ? await db().from('px_catalog').select('*').eq('id', str(fd, 'variant_id')).eq('status', 'active').maybeSingle()
+      : { data: null };
+  if (str(fd, 'variant_id') && (!v || !v.price)) fail(back, 'Уточните вариант и цену');
+  const price = Number(v?.price ?? num(fd, 'price_cny'));
+  if (!Number.isFinite(price) || price !== round2(price)) fail(back, 'Цена указывается до сотых');
+  const currency = v?.currency ?? req?.currency ?? 'CNY';
+  const rate = currency === 'RUB' ? 1 : data.config.rate;
+  const title = v ? [v.brand, v.model, v.color, v.sku, v.size].filter(Boolean).join(' ') : str(fd, 'title');
+  const rule = [v?.rule_id, v?.model_rule].map((id) => data.config.rules.find((x) => x.id === id)).find(Boolean);
+  const weightKg = num(fd, 'weight');
+  const covered = fd.has('covered') && data.s.px_cover;
+  const handling = num(fd, 'handling');
+  if (!covered) fail(back, 'Проверка менеджера: подтвердите страхование полной стоимости до выкупа');
+  if (v?.tariffs?.length && !v.tariffs.includes(req?.tariffId)) fail(back, 'Тариф недоступен для модели');
+  const others = positions(fd);
+  if (
+    others.length !== (req?.others ?? []).length ||
+    others.some((x, i) => x.url !== req.others[i].url || x.qty !== req.others[i].qty)
+  )
+    fail(back, 'Изменился состав заказа');
+  let calc;
+  try {
+    calc = calculate(
+      data,
+      {
+        priceCny: price,
+        qty: o.qty,
+        currency,
+        category: v?.category || str(fd, 'category'),
+        weightKg,
+        tariffId: req?.tariffId,
+        override: rule,
+      },
+      covered,
+      handling,
+      others,
+    );
+  } catch {
+    fail(back, 'Проверьте стоимость и вес');
+  }
+  const { selected: q, e, terms } = calc;
+  if (e.commissionPerKg && (!weightKg || others.length)) fail(back, 'Для комиссии нужен вес');
+  const actual = num(fd, 'actual');
+  if (!Number.isFinite(actual) || actual < 0 || (req && actual === 0)) fail(back, 'Проверьте расходы');
+  if (req && round2(q.total - actual) < data.s.px_margin) q.review.push('Отрицательная или недостаточная маржа');
+  if (req && q.review.length && !(staff.role === 'admin' && str(fd, 'review')))
+    fail(back, q.review.join(' · ') + ' — требуется решение администратора');
+  const total = req ? q.total : e.goods;
+  const snapshot = req
+    ? {
+        ...lockInfo(data.period),
+        ...q,
+        others,
+        goods: e.goods,
+        covered,
+        handling,
+        actual,
+        author: staff.id,
+        rule: e.commissionRule,
+        rate: data.config.rate,
+        estimate: calc.options.find((x) => x.code === q.code)?.delivery,
+        weightKg,
+        tariff: e.tariffName,
+        currency,
+        unitPrice: price,
+        variant: v?.id,
+        allowedServices: v?.services,
+        allowedTariffs: v?.tariffs,
+        decision: str(fd, 'review'),
+        terms,
+      }
+    : null;
   const { data: upd } = await db()
     .from('orders')
     .update({
       title: title || null,
-      price_cny: price,
+      price_cny: currency === 'CNY' ? price : null,
+      px_quote: snapshot,
       rate,
-      service_fee: 0,
+      service_fee: req ? q.fees : 0,
       total_rub: total,
       manager_note: str(fd, 'manager_note') || null,
       status: 'priced',
@@ -72,24 +135,33 @@ export async function calcOrder(fd: FormData) {
     .maybeSingle();
   if (!upd) fail(back, 'Статус заказа изменился, обновите страницу');
 
-  await notify(o.user_id, `Заказ #${o.no} рассчитан: ${money(total)}. Оплатите в приложении`, `/orders/${id}`);
+  await notify(
+    o.user_id,
+    `Заказ #${o.no} рассчитан: ${money(total)}. ${req ? 'Товары ' + money(e.goods) + ' · сборы ' + money(q.fees) + ' · доплата в составе сборов ' + money(q.extra) + ' · доставка отдельно. ' : ''}Оплатите в приложении`,
+    `/orders/${id}`,
+  );
   revalidatePath('/admin/orders');
   revalidatePath(back);
   done(back, `Рассчитано: ${money(total)}. Клиент уведомлён`);
 }
 
-async function ensureParcel(order: { id: string; user_id: string; title: string | null; url: string }, patch: Record<string, unknown>) {
+async function ensureParcel(
+  order: { id: string; user_id: string; title: string | null; url: string },
+  patch: Record<string, unknown>,
+) {
   const { data: p } = await db().from('parcels').select('id').eq('order_id', order.id).maybeSingle();
   if (p) {
     await db().from('parcels').update(patch).eq('id', p.id);
   } else {
-    await db().from('parcels').insert({
-      user_id: order.user_id,
-      order_id: order.id,
-      source: 'order',
-      title: order.title || order.url,
-      ...patch,
-    });
+    await db()
+      .from('parcels')
+      .insert({
+        user_id: order.user_id,
+        order_id: order.id,
+        source: 'order',
+        title: order.title || order.url,
+        ...patch,
+      });
   }
 }
 
@@ -99,13 +171,23 @@ export async function setOrderStatus(fd: FormData) {
   const status = str(fd, 'status');
   const back = `/admin/orders/${id}`;
   if (!status) fail(back, 'Выберите новый статус');
-  if (!ORDER_STATUS[status] || status === 'new' || status === 'priced') fail(back, 'Недопустимый статус. Расчёт делается формой выше.');
+  if (!ORDER_STATUS[status] || status === 'new' || status === 'priced')
+    fail(back, 'Недопустимый статус. Расчёт делается формой выше.');
 
   const { data: o } = await db().from('orders').select('*').eq('id', id).maybeSingle();
   if (!o) fail(back, 'Заказ не найден');
   if (o.status === 'cancelled') fail(back, 'Заказ отменён — статус менять нельзя');
   if (status === 'cancelled' && o.status === 'at_warehouse') fail(back, 'Товар уже на складе — отменить заказ нельзя');
 
+  if (status === 'cancelled') return cancelPaid(fd, false, staff.id, o.user_id, back);
+  if (o.px_request && (!o.px_quote?.covered || ['new', 'priced'].includes(o.status)))
+    fail(back, 'Нужны покрытие и подтверждённая оплата');
+  if (
+    (['purchased', 'to_warehouse'].includes(status) ||
+      (status === 'at_warehouse' && !['purchased', 'to_warehouse', 'at_warehouse'].includes(o.status))) &&
+    (!fd.has('verify_cover') || !(await getSettings()).px_cover)
+  )
+    fail(back, 'Проверьте покрытие перед выкупом');
   const track = str(fd, 'track');
   const weight = num(fd, 'weight');
   if (status === 'at_warehouse' && !(weight > 0)) fail(back, 'Укажите вес посылки');
@@ -134,19 +216,16 @@ export async function setOrderStatus(fd: FormData) {
   if (status === 'to_warehouse') {
     await ensureParcel(o, { status: 'incoming', track: trackUsed });
   } else if (status === 'at_warehouse') {
-    await ensureParcel(o, { status: 'in_stock', weight_kg: weight, photo_urls: [...(o.photo_urls ?? []), ...photos], arrived_at: now(), track: trackUsed });
+    await ensureParcel(o, {
+      status: 'in_stock',
+      weight_kg: weight,
+      photo_urls: [...(o.photo_urls ?? []), ...photos],
+      arrived_at: now(),
+      track: trackUsed,
+    });
     // Кешбэк от стоимости товара, уровень и рефералы (одной транзакцией в SQL)
-    if ((await awardOrder(id, staff.id)) === 'error') warn = ' · ВНИМАНИЕ: кешбэк и рефералы не начислены, сохраните статус «На складе» ещё раз';
-  } else if (status === 'cancelled') {
-    await db().from('parcels').delete().eq('order_id', id).eq('status', 'incoming');
-    // Возвращаем ровно то, что реально было списано с баланса по этому заказу (за вычетом уже возвращённого).
-    // Так статус, выставленный вручную без оплаты, не создаст «возврат» денег, которых клиент не платил.
-    const { data: txs } = await db().from('transactions').select('amount').eq('ref_id', o.id).in('kind', ['order', 'refund']);
-    const charged = -(txs ?? []).reduce((a, t) => a + Number(t.amount), 0);
-    if (charged > 0) {
-      await applyTx(o.user_id, round2(charged), 'refund', `Возврат по заказу #${o.no}`, o.id, staff.id);
-      text += '. Сумма возвращена на баланс';
-    }
+    if ((await awardOrder(id, staff.id)) === 'error')
+      warn = ' · ВНИМАНИЕ: кешбэк и рефералы не начислены, сохраните статус «На складе» ещё раз';
   }
 
   await notify(o.user_id, text, `/orders/${id}`);
@@ -175,7 +254,11 @@ export async function receiveParcel(fd: FormData) {
     .maybeSingle();
   if (!p) fail(back, 'Посылка уже принята');
   let awardWarn = '';
-  if (photos.length) await db().from('parcels').update({ photo_urls: [...(p.photo_urls ?? []), ...photos] }).eq('id', id);
+  if (photos.length)
+    await db()
+      .from('parcels')
+      .update({ photo_urls: [...(p.photo_urls ?? []), ...photos] })
+      .eq('id', id);
 
   if (p.order_id) {
     const { data: o } = await db().from('orders').select('photo_urls,status').eq('id', p.order_id).maybeSingle();
@@ -185,7 +268,8 @@ export async function receiveParcel(fd: FormData) {
         .update({ status: 'at_warehouse', photo_urls: [...(o.photo_urls ?? []), ...photos], updated_at: now() })
         .eq('id', p.order_id);
       // Кешбэк от стоимости товара, уровень и рефералы (одной транзакцией в SQL)
-      if ((await awardOrder(p.order_id, staff.id)) === 'error') awardWarn = ' · ВНИМАНИЕ: кешбэк по заказу не начислен, откройте заказ и сохраните статус «На складе» ещё раз';
+      if ((await awardOrder(p.order_id, staff.id)) === 'error')
+        awardWarn = ' · ВНИМАНИЕ: кешбэк по заказу не начислен, откройте заказ и сохраните статус «На складе» ещё раз';
     }
   }
 
@@ -205,16 +289,18 @@ export async function receiveManual(fd: FormData) {
   if (!user) fail(back, `Клиент ${clientCode(no)} не найден`);
   const photos = await photosOrFail(fd, back);
 
-  await db().from('parcels').insert({
-    user_id: user.id,
-    source: 'manual',
-    title: str(fd, 'title') || 'Посылка без заявки',
-    track: str(fd, 'track') || generateTrack(`${PREFIX}P`),
-    status: 'in_stock',
-    weight_kg: weight,
-    photo_urls: photos,
-    arrived_at: now(),
-  });
+  await db()
+    .from('parcels')
+    .insert({
+      user_id: user.id,
+      source: 'manual',
+      title: str(fd, 'title') || 'Посылка без заявки',
+      track: str(fd, 'track') || generateTrack(`${PREFIX}P`),
+      status: 'in_stock',
+      weight_kg: weight,
+      photo_urls: photos,
+      arrived_at: now(),
+    });
   await notify(user.id, `Посылка принята · ${kg(weight)}. Фото уже в приложении`, '/warehouse');
   revalidatePath('/admin/parcels');
   done(back + '?tab=in_stock', `Посылка принята на склад клиента ${clientCode(no)}`);
@@ -226,21 +312,13 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const numOrZero = (fd: FormData, key: string) => (str(fd, key) === '' ? 0 : num(fd, key));
 
 /** Стоимость товара (₽) и число мест по заказам, из посылок которых собрано отправление. */
-async function shipmentGoodsAndPlaces(shipmentId: string) {
-  const { data: parcels } = await db().from('parcels').select('order_id').eq('shipment_id', shipmentId);
-  const orderIds = (parcels ?? []).map((p) => p.order_id).filter(Boolean);
-  const { data: orders } = orderIds.length
-    ? await db().from('orders').select('price_cny,qty,rate,total_rub').in('id', orderIds)
-    : { data: [] as { price_cny: number | null; qty: number; rate: number | null; total_rub: number | null }[] };
-  const goodsRub = Math.round(
-    (orders ?? []).reduce(
-      (a, o) => a + (o.price_cny != null && o.rate != null ? Number(o.price_cny) * o.qty * Number(o.rate) : Number(o.total_rub) || 0),
-      0,
-    ),
-  );
-  return { goodsRub, places: (parcels ?? []).length || 1 };
+async function cancelPaid(fd: FormData, shipping: boolean, staff: string, user: string, back: string) {
+  const { data, error } = await db().rpc('px_cancel', { staff, shipping, ref_id: str(fd, 'id'), incurred: num(fd, 'incurred') });
+  if (error) fail(back, 'Отмена не выполнена. Проверьте расходы и статус');
+  await notify(user, 'Отмена. Возвращено ' + money(data), back.replace('/admin', ''));
+  revalidatePath('/', 'layout');
+  done(back, 'Отменено');
 }
-
 const toService = (x: Record<string, unknown>): ExtraService => ({
   id: String(x.id),
   name: String(x.name),
@@ -270,9 +348,9 @@ export async function calcShipment(fd: FormData) {
   const id = str(fd, 'id');
   const back = `/admin/shipments/${id}`;
   const weight = num(fd, 'weight');
-  const delivery = numOrZero(fd, 'delivery');
-  const insurance = numOrZero(fd, 'insurance');
-  const commission = numOrZero(fd, 'commission');
+  let delivery = numOrZero(fd, 'delivery');
+  let insurance = numOrZero(fd, 'insurance');
+  let commission = numOrZero(fd, 'commission');
   if (!(weight > 0) || weight > 100000) fail(back, 'Укажите вес (больше 0)');
   if (![delivery, insurance, commission].every((v) => Number.isFinite(v) && v >= 0 && v <= 1_000_000)) {
     fail(back, 'Суммы доставки, страховки и комиссии — от 0 до 1 000 000 ₽');
@@ -286,26 +364,77 @@ export async function calcShipment(fd: FormData) {
     fail(back, 'Не удалось разобрать услуги и надбавки. Обновите страницу и повторите');
   }
   // Строки призов из кейсов добавляет только сервер (ниже), из формы они не принимаются
-  rawLines = rawLines.filter((l) => !isPerkLine(l));
+  rawLines = rawLines.filter((l) => !isPerkLine(l) && l.name !== 'X BLACK · доставка');
 
-  const { data: sh } = await db().from('shipments').select('id,method,status,user_id').eq('id', id).maybeSingle();
+  const { data: sh } = await db().from('shipments').select('id,method,status,user_id,requested_services').eq('id', id).maybeSingle();
   if (!sh) fail(back, 'Отправление не найдено');
   if (sh.status !== 'requested' && sh.status !== 'priced') fail(back, 'Отправление уже оплачено или отменено — пересчитать нельзя');
 
   const category = str(fd, 'category');
-  const [{ goodsRub, places }, { data: svcRows }, { data: ruleRows }, { data: prevRows }, settings] = await Promise.all([
-    shipmentGoodsAndPlaces(id),
+  const [context, { data: svcRows }, { data: ruleRows }, { data: prevRows }, settings] = await Promise.all([
+    shipmentContext(id),
     db().from('extra_services').select('*').eq('active', true),
     db().from('surcharge_rules').select('*').eq('active', true),
     db().from('shipment_lines').select('kind,ref_id,name,amount,note').eq('shipment_id', id),
     getSettings(),
   ]);
-  const ctx: CalcContext = { weight, places, goodsRub, delivery: round2(delivery), commission: round2(commission), insurance: round2(insurance) };
+  const { serviceBase, places, modern, onlyModern, estimated } = context;
+  const period = await membership(sh.user_id);
+  if (!svcRows || !ruleRows || !prevRows) fail(back, 'Не загружены тарифы');
+  if (onlyModern) {
+    commission = 0;
+    insurance = 0;
+  } else if (modern.length && insurance > round2((context.goodsRub * settings.insurance_percent) / 100))
+    fail(back, 'Страховка применима только к неоплаченным сборам');
+  if (modern.length) {
+    const { data: tariff } = await db()
+      .from('delivery_tariffs')
+      .select('*')
+      .eq('client_rub', true)
+      .eq('active', true)
+      .eq('name', sh.method)
+      .maybeSingle();
+    if (!tariff) fail(back, 'Нужен действующий тариф в рублях');
+    if (modern.some((o) => o.px_quote.allowedTariffs?.length && !o.px_quote.allowedTariffs.includes(tariff.id)))
+      fail(back, 'Тариф недоступен для этой модели');
+    delivery = deliveryCost(tariff, weight);
+    if (
+      rawLines.some(
+        (l) =>
+          l.kind === 'service' &&
+          modern.some((o) => o.px_quote.allowedServices?.length && !o.px_quote.allowedServices.includes(l.ref_id)),
+      )
+    )
+      fail(back, 'Услуга недоступна для модели');
+  }
+  for (const svc of svcRows) {
+    if (period && svc.included?.includes(period.plan.code)) svc.value = 0;
+    if (
+      svc.client_choice &&
+      rawLines.some((l) => l.kind === 'service' && l.ref_id === svc.id) &&
+      !sh.requested_services?.includes(svc.id)
+    )
+      fail(back, 'Клиент не выбирал услугу ' + svc.name);
+  }
+  const ctx: CalcContext = {
+    weight,
+    places,
+    goodsRub: serviceBase,
+    delivery: round2(delivery),
+    commission: round2(commission),
+    insurance: round2(insurance),
+  };
   const checked = verifyLines({
     lines: rawLines,
     services: (svcRows ?? []).map(toService),
     rules: (ruleRows ?? []).map(toSurcharge),
-    previous: (prevRows ?? []).map((p) => ({ kind: p.kind, ref_id: p.ref_id ?? null, name: p.name, amount: Number(p.amount), note: p.note ?? null })),
+    previous: (prevRows ?? []).map((p) => ({
+      kind: p.kind,
+      ref_id: p.ref_id ?? null,
+      name: p.name,
+      amount: Number(p.amount),
+      note: p.note ?? null,
+    })),
     method: sh.method ?? '',
     category,
     ctx,
@@ -319,6 +448,25 @@ export async function calcShipment(fd: FormData) {
   const applied = perkLinesFor(perks, { weight, delivery, commission, insurance }, sh.method ?? '', beforePerks);
   const lines = [...checked.lines, ...applied.lines];
 
+  const freeDelivery = perks.some((p) => p.kind === 'free_delivery' && applied.ids.includes(p.id));
+  const k =
+    period && !freeDelivery && modern.some((o) => o.px_quote.period === period.id && o.px_quote.eligible)
+      ? shippingDiscount(delivery, period.remaining, period.used, period.plan)
+      : 0;
+  if (k) lines.push({ kind: 'discount', ref_id: null, name: 'X BLACK · доставка', amount: -k, note: null });
+  const snapshot =
+    modern.length || period
+      ? {
+          ...lockInfo(period),
+          fees: 0,
+          x: 0,
+          k,
+          spent: k,
+          estimated,
+          delta: estimated === null ? null : round2(delivery - k - estimated),
+          author: staff.id,
+        }
+      : null;
   const extras = sumLines(lines);
   const cost = round2(delivery + insurance + commission + extras);
   if (!(cost > 0) || cost > 10_000_000) fail(back, 'Итоговая стоимость должна быть больше 0 и не больше 10 000 000 ₽');
@@ -337,6 +485,7 @@ export async function calcShipment(fd: FormData) {
       rule_id: UUID_RE.test(ruleId) ? ruleId : '',
       cost,
       perks: applied.ids,
+      quote: snapshot,
     },
     p_lines: lines,
     p_staff: staff.id,
@@ -351,7 +500,7 @@ export async function calcShipment(fd: FormData) {
   const lineText = lines.map((l) => `\n• ${l.name}: ${l.amount < 0 ? '−' : '+'}${money(Math.abs(l.amount))}`).join('');
   await notify(
     s.user_id,
-    `Отправление #${s.no} рассчитано: ${kg(weight)}\nДоставка ${money(delivery)} · страховка ${money(insurance)} · комиссия ${money(commission)}${lineText}\nИтого ${money(cost)}. Оплатите в приложении`,
+    `Отправление #${s.no} рассчитано: ${kg(weight)}${snapshot?.delta != null ? ' · изменение доставки ' + money(snapshot.delta) : ''}\nДоставка ${money(delivery)} · страховка ${money(insurance)} · комиссия ${money(commission)}${lineText}\nИтого ${money(cost)}. Оплатите в приложении`,
     `/shipments/${id}`,
   );
   revalidatePath('/admin/shipments');
@@ -397,7 +546,11 @@ async function awardOrder(orderId: string, staffId: string): Promise<'ok' | 'ski
   if (!r || r.skipped || !r.user_id) return 'skipped';
 
   if ((r.cashback ?? 0) > 0) {
-    await notify(r.user_id, `Кешбэк ${money(r.cashback ?? 0)} (${r.pct}% от стоимости товара) за заказ #${r.no} зачислен на баланс`, '/more/balance');
+    await notify(
+      r.user_id,
+      `Кешбэк ${money(r.cashback ?? 0)} (${r.pct}% от стоимости товара) за заказ #${r.no} зачислен на баланс`,
+      '/more/balance',
+    );
   }
   if (r.tier_after && r.tier_after !== r.tier_before) {
     await notify(r.user_id, `Новый уровень: «${r.tier_after}»`, '/more/referral');
@@ -430,6 +583,7 @@ export async function setShipmentStatus(fd: FormData) {
   }
   if (status === 'paid' && s.status !== 'paid') fail(back, 'Оплата проходит с баланса клиента');
 
+  if (status === 'cancelled') return cancelPaid(fd, true, staff.id, s.user_id, back);
   let track: string | null = str(fd, 'track') || s.track;
   // Трек нужен, как только посылка уехала: не введён вручную и не задан раньше — создаём сами
   if (!track && ['sent', 'in_transit', 'arrived', 'delivered'].includes(status)) track = generateTrack(`${PREFIX}${s.no}`);
@@ -445,14 +599,7 @@ export async function setShipmentStatus(fd: FormData) {
   let text = `Отправление #${s.no}: ${SHIPMENT_STATUS[status].label}`;
   if (track) text += `\nТрек: ${track}`;
 
-  if (status === 'cancelled') {
-    await db().from('parcels').update({ status: 'in_stock', shipment_id: null }).eq('shipment_id', id);
-    await releasePerks(id); // призы из кейсов возвращаются клиенту
-    if (!['requested', 'priced'].includes(s.status) && Number(s.cost_rub) > 0) {
-      await applyTx(s.user_id, Number(s.cost_rub), 'refund', `Возврат по отправлению #${s.no}`, s.id, staff.id);
-      text += '\nСумма возвращена на баланс';
-    }
-  } else if (['sent', 'in_transit', 'arrived', 'delivered'].includes(status)) {
+  if (['sent', 'in_transit', 'arrived', 'delivered'].includes(status)) {
     await db().from('parcels').update({ status: 'shipped' }).eq('shipment_id', id);
   }
   if (status === 'delivered') await awardDelivery({ id: s.id });
@@ -477,7 +624,8 @@ export async function processTopup(fd: FormData) {
   if (approve && Number.isFinite(factRaw) && factRaw > 10_000_000) fail(back, 'Слишком большая сумма');
   if (staff.role !== 'admin') {
     const { data: cur } = await db().from('topups').select('user_id,amount').eq('id', id).maybeSingle();
-    if (cur && cur.user_id === staff.id) fail(back, 'Свою заявку на пополнение подтвердить нельзя: её подтверждает другой сотрудник или админ');
+    if (cur && cur.user_id === staff.id)
+      fail(back, 'Свою заявку на пополнение подтвердить нельзя: её подтверждает другой сотрудник или админ');
     if (approve && cur && factRaw > 0 && Math.abs(factRaw - Number(cur.amount)) > 0.005) {
       fail(back, 'Сумму, отличную от заявленной, может зачислить только админ');
     }
@@ -545,21 +693,50 @@ export async function setRole(fd: FormData) {
 }
 
 export async function saveSettings(fd: FormData) {
-  await requireAdmin();
+  const actor = await requireAdmin();
   const back = '/admin/settings';
-  const numbers = ['cny_rate', 'service_fee', 'referral_bonus', 'referral_percent', 'referral_months', 'manager_max_discount_pct', 'insurance_percent'];
+  if (
+    num(fd, 'cny_rate') <= 0 ||
+    num(fd, 'cny_rate') > 100000 ||
+    num(fd, 'px_factor') !== round2(num(fd, 'px_factor')) ||
+    num(fd, 'px_factor') < 1 ||
+    num(fd, 'px_factor') > 10 ||
+    num(fd, 'px_insurance') > 100 ||
+    num(fd, 'insurance_percent') > 100
+  )
+    fail(back, 'Проверьте курс, страховку и коэффициент');
+  const numbers = [
+    'px_factor',
+    'px_insurance',
+    'px_margin',
+    'px_purchase',
+    'px_handling',
+    'cny_rate',
+    'service_fee',
+    'referral_bonus',
+    'referral_percent',
+    'referral_months',
+    'manager_max_discount_pct',
+    'insurance_percent',
+  ];
   if (num(fd, 'referral_percent') > 100) fail(back, 'Реферальный процент не может быть больше 100');
   if (num(fd, 'manager_max_discount_pct') > 100) fail(back, 'Лимит скидки менеджера не может быть больше 100%');
   if (!Number.isInteger(num(fd, 'referral_months'))) fail(back, 'Срок в месяцах — целое число (0 — без ограничения)');
   const texts = ['warehouse_address', 'topup_instructions'];
   const rows: { key: string; value: unknown }[] = [];
+  rows.push({ key: 'px_cover', value: fd.has('px_cover') });
   for (const k of numbers) {
     const v = num(fd, k);
     if (!Number.isFinite(v) || v < 0) fail(back, `Некорректное значение: ${k}`);
     rows.push({ key: k, value: v });
   }
   for (const k of texts) rows.push({ key: k, value: String(fd.get(k) ?? '').trim() });
-  const { error } = await db().from('settings').upsert(rows, { onConflict: 'key' });
+  const { error } = await db()
+    .from('settings')
+    .upsert(
+      rows.map((r) => ({ ...r, px_author: actor.id })),
+      { onConflict: 'key' },
+    );
   if (error) fail(back, 'Не удалось сохранить настройки');
   revalidatePath('/', 'layout');
   done(back, 'Настройки сохранены');
@@ -579,7 +756,7 @@ const optNum = (fd: FormData, key: string) => (str(fd, key) === '' ? null : num(
 const FEE_TYPE_KEYS = ['fixed', 'percent', 'per_kg'];
 
 export async function saveRule(fd: FormData) {
-  await requireAdmin();
+  const actor = await requireAdmin();
   const back = PRICING;
   const id = str(fd, 'id');
   const name = str(fd, 'name');
@@ -590,12 +767,16 @@ export async function saveRule(fd: FormData) {
   if (!Number.isFinite(value) || value < 0) fail(back, 'Укажите размер комиссии');
   if (feeType === 'percent' && value > 100) fail(back, 'Процент не может быть больше 100');
 
+  if (!Number.isFinite(num(fd, 'minimum')) || num(fd, 'minimum') < 0) fail(back, 'Проверьте минимум комиссии');
   const row = {
+    px_author: actor.id,
     name,
     category: str(fd, 'category') || null,
     min_kg: 0, // вес в правилах комиссии не используется
     max_kg: null,
     fee_type: feeType,
+    minimum: num(fd, 'minimum'),
+    unit: str(fd, 'unit') || 'order',
     value: round2(value),
     active: fd.get('active') === 'on',
     sort: sortOf(fd),
@@ -609,20 +790,20 @@ export async function saveRule(fd: FormData) {
 }
 
 export async function deleteRule(fd: FormData) {
-  await requireAdmin();
+  const actor = await requireAdmin();
   const id = str(fd, 'id');
   if (id) {
-    const { error } = await db().from('commission_rules').delete().eq('id', id);
+    const { error } = await db().from('commission_rules').update({ active: false, px_author: actor.id }).eq('id', id);
     if (error) fail(PRICING, 'Не удалось удалить правило');
   }
   revalidatePath(PRICING);
-  done(PRICING, 'Правило удалено');
+  done(PRICING, 'Правило отключено');
 }
 
 /* ----- Виды доставки (тарифы) ----- */
 
 export async function saveTariff(fd: FormData) {
-  await requireAdmin();
+  const actor = await requireAdmin();
   const back = PRICING;
   const id = str(fd, 'id');
   const name = str(fd, 'name');
@@ -630,18 +811,23 @@ export async function saveTariff(fd: FormData) {
   const minRaw = str(fd, 'min_cost');
   const minCost = minRaw === '' ? 0 : num(fd, 'min_cost');
   if (!name) fail(back, 'Укажите название вида доставки');
+  if (fd.has('client_rub') && !(perKg > 0)) fail(back, 'Клиентская ставка должна быть положительной');
   if (!Number.isFinite(perKg) || perKg < 0) fail(back, 'Укажите стоимость за 1 кг');
   if (!Number.isFinite(minCost) || minCost < 0) fail(back, 'Минимальная стоимость — не меньше 0');
   const row = {
+    px_author: actor.id,
     name,
     days: str(fd, 'days') || null,
     description: str(fd, 'description') || null,
     per_kg: round2(perKg),
+    client_rub: fd.has('client_rub'),
     min_cost: round2(minCost),
     active: fd.get('active') === 'on',
     sort: sortOf(fd),
   };
-  const { error } = id ? await db().from('delivery_tariffs').update(row).eq('id', id) : await db().from('delivery_tariffs').insert(row);
+  const { error } = id
+    ? await db().from('delivery_tariffs').update(row).eq('id', id)
+    : await db().from('delivery_tariffs').insert(row);
   if (error) fail(back, 'Не удалось сохранить вид доставки');
   revalidatePath(back);
   revalidatePath('/shipments/new');
@@ -649,15 +835,15 @@ export async function saveTariff(fd: FormData) {
 }
 
 export async function deleteTariff(fd: FormData) {
-  await requireAdmin();
+  const actor = await requireAdmin();
   const id = str(fd, 'id');
   if (id) {
-    const { error } = await db().from('delivery_tariffs').delete().eq('id', id);
+    const { error } = await db().from('delivery_tariffs').update({ active: false, px_author: actor.id }).eq('id', id);
     if (error) fail(PRICING, 'Не удалось удалить вид доставки');
   }
   revalidatePath(PRICING);
   revalidatePath('/shipments/new');
-  done(PRICING, 'Вид доставки удалён');
+  done(PRICING, 'Вид доставки отключён');
 }
 
 /* ----- Доп. услуги ----- */
@@ -665,23 +851,30 @@ export async function deleteTariff(fd: FormData) {
 const SERVICE_CALC_KEYS = ['fixed', 'per_kg', 'per_place', 'percent_goods', 'percent_delivery'];
 
 export async function saveService(fd: FormData) {
-  await requireAdmin();
+  const actor = await requireAdmin();
   const back = PRICING;
   const id = str(fd, 'id');
   const name = str(fd, 'name');
   const calc = str(fd, 'calc_type');
   const value = str(fd, 'value') === '' ? 0 : num(fd, 'value');
   if (!name) fail(back, 'Укажите название услуги');
+  if (!Number.isFinite(num(fd, 'cost')) || num(fd, 'cost') < 0) fail(back, 'Себестоимость не может быть отрицательной');
   if (!SERVICE_CALC_KEYS.includes(calc)) fail(back, 'Выберите, как считать услугу');
   if (!Number.isFinite(value) || value < 0) fail(back, 'Стоимость услуги — не меньше 0');
   if (calc.startsWith('percent') && value > 1000) fail(back, 'Процент слишком большой');
   const row = {
+    px_author: actor.id,
     name,
     description: str(fd, 'description') || null,
     calc_type: calc,
     value: round2(value),
     methods: splitList(str(fd, 'methods')),
     categories: splitList(str(fd, 'categories')),
+    included: fd
+      .getAll('included')
+      .map(String)
+      .filter((x) => ['LITE', 'PLUS', 'BLACK'].includes(x)),
+    cost: optNum(fd, 'cost'),
     client_choice: fd.get('client_choice') === 'on',
     active: fd.get('active') === 'on',
     sort: sortOf(fd),
@@ -694,15 +887,15 @@ export async function saveService(fd: FormData) {
 }
 
 export async function deleteService(fd: FormData) {
-  await requireAdmin();
+  const actor = await requireAdmin();
   const id = str(fd, 'id');
   if (id) {
-    const { error } = await db().from('extra_services').delete().eq('id', id);
+    const { error } = await db().from('extra_services').update({ active: false, px_author: actor.id }).eq('id', id);
     if (error) fail(PRICING, 'Не удалось удалить услугу');
   }
   revalidatePath(PRICING);
   revalidatePath('/shipments/new');
-  done(PRICING, 'Услуга удалена');
+  done(PRICING, 'Услуга отключена');
 }
 
 /* ----- Надбавки и скидки ----- */
@@ -711,7 +904,7 @@ const SURCHARGE_CALC_KEYS = ['fixed', 'percent', 'per_kg'];
 const SURCHARGE_BASE_KEYS = ['delivery', 'commission', 'insurance', 'goods', 'services', 'total'];
 
 export async function saveSurcharge(fd: FormData) {
-  await requireAdmin();
+  const actor = await requireAdmin();
   const back = PRICING;
   const id = str(fd, 'id');
   const name = str(fd, 'name');
@@ -726,10 +919,12 @@ export async function saveSurcharge(fd: FormData) {
   if (!SURCHARGE_CALC_KEYS.includes(calc)) fail(back, 'Выберите, как считать');
   if (!SURCHARGE_BASE_KEYS.includes(base)) fail(back, 'Выберите, к чему применяется');
   if (!Number.isFinite(value) || value < 0) fail(back, 'Размер — не меньше 0');
-  if (calc === 'percent' && value > (kind === 'discount' ? 100 : 1000)) fail(back, kind === 'discount' ? 'Скидка не может быть больше 100%' : 'Процент слишком большой');
+  if (calc === 'percent' && value > (kind === 'discount' ? 100 : 1000))
+    fail(back, kind === 'discount' ? 'Скидка не может быть больше 100%' : 'Процент слишком большой');
   if (!Number.isFinite(minKg) || minKg < 0) fail(back, 'Вес «от» — не меньше 0');
   if (maxKg != null && (!Number.isFinite(maxKg) || maxKg <= minKg)) fail(back, 'Вес «до» должен быть больше веса «от»');
   const row = {
+    px_author: actor.id,
     name,
     kind,
     calc_type: calc,
@@ -750,10 +945,10 @@ export async function saveSurcharge(fd: FormData) {
 }
 
 export async function deleteSurcharge(fd: FormData) {
-  await requireAdmin();
+  const actor = await requireAdmin();
   const id = str(fd, 'id');
   if (id) {
-    const { error } = await db().from('surcharge_rules').delete().eq('id', id);
+    const { error } = await db().from('surcharge_rules').update({ active: false, px_author: actor.id }).eq('id', id);
     if (error) fail(PRICING, 'Не удалось удалить');
   }
   revalidatePath(PRICING);
@@ -774,7 +969,13 @@ export async function saveTier(fd: FormData) {
   if (!Number.isFinite(pct) || pct < 0 || pct > 100) fail(back, 'Кешбэк — от 0 до 100%');
   const row = { name, from_rub: round2(from), pct: round2(pct), active: fd.get('active') === 'on', sort: sortOf(fd) };
   const { error } = id ? await db().from('loyalty_tiers').update(row).eq('id', id) : await db().from('loyalty_tiers').insert(row);
-  if (error) fail(back, error.code === '23505' ? 'Уровень с таким порогом уже есть. Измените порог или выключите другой уровень' : 'Не удалось сохранить уровень');
+  if (error)
+    fail(
+      back,
+      error.code === '23505'
+        ? 'Уровень с таким порогом уже есть. Измените порог или выключите другой уровень'
+        : 'Не удалось сохранить уровень',
+    );
   revalidatePath('/', 'layout');
   done(back, id ? 'Уровень сохранён' : 'Уровень добавлен');
 }
@@ -838,7 +1039,9 @@ export async function saveCase(fd: FormData) {
     const grantOn = str(fd, 'grant_on');
     if (!/^[a-z0-9_-]{2,30}$/.test(code)) fail(CASES, 'Код кейса — латиница, цифры, «-» и «_», от 2 до 30 символов');
     if (!CASE_GRANT_ON.includes(grantOn)) fail(CASES, 'Недопустимое условие выдачи');
-    const { error } = await db().from('reward_cases').insert({ ...row, code, grant_on: grantOn });
+    const { error } = await db()
+      .from('reward_cases')
+      .insert({ ...row, code, grant_on: grantOn });
     if (error) fail(CASES, error.code === '23505' ? 'Кейс с таким кодом уже есть' : 'Не удалось создать кейс');
   }
   revalidatePath(CASES);
@@ -857,7 +1060,8 @@ export async function savePrize(fd: FormData) {
   if (!name) fail(CASES, 'Укажите название приза');
   if (!PRIZE_KINDS_DB.includes(kind)) fail(CASES, 'Недопустимый вид приза');
   if (!Number.isFinite(weight) || weight < 0 || weight > 100000) fail(CASES, 'Вес (вероятность) — от 0 до 100 000');
-  if (kind === 'money' && (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000)) fail(CASES, 'Сумма денежного приза — от 1 до 1 000 000 ₽');
+  if (kind === 'money' && (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000))
+    fail(CASES, 'Сумма денежного приза — от 1 до 1 000 000 ₽');
 
   let params: { methods?: string[]; max_kg?: number } = {};
   if (kind === 'free_delivery') {
@@ -874,7 +1078,11 @@ export async function savePrize(fd: FormData) {
     active: fd.get('active') === 'on',
     sort: sortOf(fd),
   };
-  const { error } = id ? await db().from('reward_prizes').update(row).eq('id', id) : await db().from('reward_prizes').insert({ ...row, case_id: caseId });
+  const { error } = id
+    ? await db().from('reward_prizes').update(row).eq('id', id)
+    : await db()
+        .from('reward_prizes')
+        .insert({ ...row, case_id: caseId });
   if (error) fail(CASES, 'Не удалось сохранить приз');
   revalidatePath(CASES);
   done(CASES, id ? 'Приз сохранён' : 'Приз добавлен');
@@ -909,5 +1117,10 @@ export async function grantCaseAction(fd: FormData) {
   if (targetId !== admin.id) await notify(targetId, '🎁 Вам доступен подарок: откройте кейс в приложении!', '/cases');
   revalidatePath(CASES);
   revalidatePath('/home');
-  done(CASES, targetId === admin.id ? 'Кейс выдан вам: откройте его в «Ещё → Мои кейсы» или на главной' : 'Кейс выдан клиенту, он получил уведомление');
+  done(
+    CASES,
+    targetId === admin.id
+      ? 'Кейс выдан вам: откройте его в «Ещё → Мои кейсы» или на главной'
+      : 'Кейс выдан клиенту, он получил уведомление',
+  );
 }

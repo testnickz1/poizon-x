@@ -13,7 +13,7 @@ export default async function OrderPage({ params, searchParams }: { params: { id
   if (!o) notFound();
   const st = ORDER_STATUS[o.status];
   const steps = ORDER_FLOW.map((k) => ({ key: k, label: ORDER_STATUS[k].label }));
-  const priced = o.price_cny != null && o.total_rub != null;
+  const priced = (o.px_quote || o.price_cny != null) && o.total_rub != null;
 
   return (
     <div className="stack">
@@ -30,22 +30,55 @@ export default async function OrderPage({ params, searchParams }: { params: { id
           {o.size && <KV k="Размер">{o.size}</KV>}
           {o.color && <KV k="Цвет">{o.color}</KV>}
           {o.variant && <KV k="Вариант">{o.variant}</KV>}
+          {o.px_request?.currency === 'RUB' && <KV k="Цена по вашим данным">{money(o.px_request.priceCny)}</KV>}
           {o.client_price_cny != null && <KV k="Цена по вашим данным">{cny(o.client_price_cny)} за шт.</KV>}
           <KV k="Количество">{o.qty} шт.</KV>
+          {(o.px_quote?.others ?? o.px_request?.others ?? []).map((x: import('@/lib/pricing').Position, i: number) => (
+            <div key={i} className="small">
+              <a href={x.url}>
+                Позиция {i + 2} · {x.variant}
+              </a>{' '}
+              · {x.priceCny} {x.currency} × {x.qty}
+            </div>
+          ))}
           <KV k="Создан">{dateRu(o.created_at)}</KV>
         </div>
-        {o.comment && <p className="small muted" style={{ marginTop: 6 }}>Ваш комментарий: {o.comment}</p>}
+        {o.comment && (
+          <p className="small muted" style={{ marginTop: 6 }}>
+            Ваш комментарий: {o.comment}
+          </p>
+        )}
       </div>
 
       {priced && (
         <div className="card">
           <h3>Расчёт</h3>
           <div className="mt">
-            <KV k="Цена за шт.">{cny(o.price_cny)}</KV>
+            <KV k="Цена за шт.">{o.px_quote?.currency === 'RUB' ? money(o.px_quote.unitPrice) : cny(o.price_cny)}</KV>
             <KV k="Количество">× {o.qty}</KV>
-            <KV k="Курс">{o.rate} ₽</KV>
-            {Number(o.service_fee) > 0 && <KV k="Комиссия">{money(o.service_fee)}</KV>}
-            <KV k="Итого"><b style={{ fontSize: 18 }}>{money(o.total_rub)}</b></KV>
+            <KV k="Курс">{o.px_quote?.rate ?? o.rate} ₽/¥</KV>
+            {o.px_quote && <KV k="Дата расчёта">{dateRu(o.px_quote.date)}</KV>}
+            {o.px_quote && (
+              <>
+                <KV k="Обычный выкуп">{money(o.px_quote.ordinary)}</KV>
+                <KV k="Тариф">
+                  {o.px_quote.code} {o.px_quote.reason}
+                </KV>
+                <KV k="Комиссия">{money(o.px_quote.fee)}</KV>
+                <KV k="Страховой сбор">{money(o.px_quote.insurance)}</KV>
+                <KV k="Доплата">{money(o.px_quote.extra)}</KV>
+                <KV k="Экономия">{money(o.px_quote.saving)}</KV>
+                <KV k="Остаток льгот после оплаты">{money(o.px_quote.remaining)}</KV>
+                <p>
+                  {o.px_quote.tariff} ·{' '}
+                  {o.px_quote.estimate == null ? 'Доставка уточняется' : 'Доставка отдельно ≈ ' + money(o.px_quote.estimate)}
+                </p>
+              </>
+            )}
+            {!o.px_quote && Number(o.service_fee) > 0 && <KV k="Комиссия">{money(o.service_fee)}</KV>}
+            <KV k="Итого">
+              <b style={{ fontSize: 18 }}>{money(o.total_rub)}</b>
+            </KV>
           </div>
         </div>
       )}
@@ -60,10 +93,14 @@ export default async function OrderPage({ params, searchParams }: { params: { id
       {o.status === 'priced' && (
         <form action={payOrder} className="card stack">
           <input type="hidden" name="id" value={o.id} />
+          <input type="hidden" name="revision" value={o.px_quote?.version ?? ''} />
           <input type="hidden" name="expected" value={String(o.total_rub)} />
           <Submit confirm={`Списать ${money(o.total_rub)} с баланса?`}>Оплатить {money(o.total_rub)} с баланса</Submit>
           <div className="small muted center">
-            На балансе {money(u.balance)} · <Link href="/more/balance" style={{ color: 'var(--accent)' }}>Пополнить</Link>
+            На балансе {money(u.balance)} ·{' '}
+            <Link href="/more/balance" style={{ color: 'var(--accent)' }}>
+              Пополнить
+            </Link>
           </div>
         </form>
       )}
@@ -83,13 +120,17 @@ export default async function OrderPage({ params, searchParams }: { params: { id
       )}
 
       {o.status === 'at_warehouse' && (
-        <Link href="/shipments/new" className="btn primary block">Создать отправление</Link>
+        <Link href="/shipments/new" className="btn primary block">
+          Создать отправление
+        </Link>
       )}
 
       {(o.status === 'new' || o.status === 'priced') && (
         <form action={cancelOrder}>
           <input type="hidden" name="id" value={o.id} />
-          <Submit className="btn danger block" confirm="Отменить заказ?">Отменить заказ</Submit>
+          <Submit className="btn danger block" confirm="Отменить заказ?">
+            Отменить заказ
+          </Submit>
         </form>
       )}
     </div>

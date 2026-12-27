@@ -382,3 +382,13 @@ tbody tr:hover { background: var(--bg-elev); }
   .mbox.burst .spark, .confetti { display: none; }
   .prize-card, .prize-medal { animation-duration: 0.01s; }
 }
+
+/* Длинные названия моделей и тарифов не должны растягивать сетку. */
+.grid-2 > *, .estimate, .stack > .field { min-width: 0; }
+.estimate, .card summary { overflow-wrap: anywhere; }
+.card summary { cursor: pointer; }
+.card select { max-width: 100%; }
+@media (max-width: 440px) {
+  .estimate .row.between { flex-wrap: wrap; gap: 4px; }
+  .card .inline-form .field { min-width: min(132px, 100%); }
+}
