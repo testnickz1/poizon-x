@@ -80,6 +80,7 @@ export async function calcOrder(fd: FormData) {
       covered,
       handling,
       others,
+      req?.selection,
     );
   } catch {
     fail(back, 'Проверьте стоимость и вес');
@@ -96,6 +97,7 @@ export async function calcOrder(fd: FormData) {
     ? {
         ...lockInfo(data.period),
         ...q,
+        serviceIds: calc.lines.map((l) => l.id),
         others,
         goods: e.goods,
         covered,

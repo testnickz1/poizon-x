@@ -13,7 +13,7 @@ import { Empty, Flash, Title } from '@/components/ui';
 export default async function NewShipmentPage({ searchParams }: { searchParams: { error?: string } }) {
   const u = await requireUser();
   const [{ data: parcels }, { data: addresses }, methods, { data: servicesData }] = await Promise.all([
-    db().from('parcels').select('id,no,title,weight_kg').eq('user_id', u.id).eq('status', 'in_stock').order('created_at'),
+    db().from('parcels').select('id,no,title,weight_kg,order_id').eq('user_id', u.id).eq('status', 'in_stock').order('created_at'),
     db().from('addresses').select('*').eq('user_id', u.id).order('created_at'),
     getDeliveryMethods(),
     db().from('extra_services').select('*').eq('active', true).eq('client_choice', true).order('sort').order('name'),
@@ -46,6 +46,11 @@ export default async function NewShipmentPage({ searchParams }: { searchParams: 
     );
   }
 
+  const ids = parcels.map((x) => x.order_id).filter(Boolean);
+  const { data: orders } = ids.length
+    ? await db().from('orders').select('id,px_quote').eq('user_id', u.id).in('id', ids)
+    : { data: [] };
+  const suggested = new Set(orders?.flatMap((o) => o.px_quote?.serviceIds ?? []));
   const nextUrl = encodeURIComponent('/shipments/new');
 
   return (
@@ -116,12 +121,12 @@ export default async function NewShipmentPage({ searchParams }: { searchParams: 
           <div className="card stack">
             <h3>Дополнительные услуги</h3>
             <p className="small muted">
-              Внешняя обратная пересылка оплачивается отдельно по согласованию. Отметьте, что нужно. Итоговую стоимость менеджер
-              посчитает после взвешивания и пришлёт вам.
+              При объединении посылок отметьте нужные услуги для общей коробки. Внешняя обратная пересылка оплачивается отдельно по
+              согласованию. Отметьте, что нужно. Итоговую стоимость менеджер посчитает после взвешивания и пришлёт вам.
             </p>
             {services.map((sv) => (
               <label key={sv.id} className="check">
-                <input type="checkbox" name="service" value={sv.id} />
+                <input type="checkbox" name="service" value={sv.id} defaultChecked={parcels.length === 1 && suggested.has(sv.id)} />
                 <span>
                   {sv.name}{' '}
                   <span className="muted small">· {included.has(sv.id) ? 'Включено в подписку' : serviceValueLabel(sv)}</span>

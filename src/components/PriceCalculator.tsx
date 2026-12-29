@@ -1,9 +1,20 @@
 import OrderEstimate from './OrderEstimate';
 import { uniqueCategories } from '@/lib/commission';
 import type { Pricing } from '@/lib/quotes';
-export function choices({ config, period }: Pricing) {
+export function choices({ config, period, services, plans }: Pricing) {
   return {
     rate: config.rate,
+    insurance: config.insurancePct,
+    plusPrice: plans.find((x) => x.code === 'PLUS')?.price,
+    services: services.map(({ id, name, methods, categories, calc_type, value, included }) => ({
+      id,
+      name,
+      methods,
+      categories,
+      calc_type,
+      value,
+      included,
+    })),
     active: period?.plan.code,
     categories: uniqueCategories(config.rules),
     tariffs: config.tariffs as ((typeof config.tariffs)[number] & { days?: string })[],

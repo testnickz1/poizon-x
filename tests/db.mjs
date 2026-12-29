@@ -32,6 +32,14 @@ try {
     admin = crypto.randomUUID(),
     period = crypto.randomUUID();
   await run(`insert into users(id,role,balance) values('${user}','client',100000),('${admin}','admin',0)`);
+  assert.equal(await val("select low::int v from px_plans where code='PLUS'"),5000);
+  const liteLow = () => val("select low::int v from px_plans where code='LITE'");
+  assert.equal(await liteLow(), 3000);
+  await run("update px_plans set low=10000 where code='LITE'");
+  const changeLite = fs.readFileSync('supabase/lite-3000.sql','utf8');
+  await run(changeLite);
+  await run(changeLite);
+  assert.equal(await liteLow(), 3000);
   const buy = `select px_subscribe('${user}','${period}','PLUS',1)`;
   await run(buy);
   await run(buy);

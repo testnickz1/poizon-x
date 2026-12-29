@@ -16,8 +16,8 @@ create table if not exists px_plans(
  budget numeric(12,2) not null check(budget>=0),reserve numeric(12,2) not null check(reserve>=0),
  cap numeric(12,2) not null check(cap>=0), features text not null, version int not null default 1);
 insert into px_plans(code,price,low,high,budget,reserve,cap,features) values
- ('LITE',299,10000,20000,140,80,0,'Фотоотчёт'),
- ('PLUS',999,10000,40000,700,80,0,'Фото и видео, проверка размера, цвета и артикула, защитная упаковка, приоритетный выкуп и поддержка'),
+ ('LITE',299,3000,20000,140,80,0,'Фотоотчёт'),
+ ('PLUS',999,5000,40000,700,80,0,'Фото и видео, проверка размера, цвета и артикула, защитная упаковка, приоритетный выкуп и поддержка'),
  ('BLACK',2499,0,null,1250,650,500,'Всё из PLUS, персональный менеджер и приоритетная обработка')
 on conflict do nothing;
 create table if not exists px_periods(

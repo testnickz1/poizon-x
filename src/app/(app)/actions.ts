@@ -10,7 +10,7 @@ import { notifyStaff } from '@/lib/notify';
 import { clientCode } from '@/lib/config';
 import { platformFromUrl, money, TOPUP_METHODS } from '@/lib/format';
 import { positions } from '@/lib/positions';
-import { pricing, calculate } from '@/lib/quotes';
+import { pricing, calculate, readOptions } from '@/lib/quotes';
 import { getDeliveryMethods } from '@/lib/settings';
 import { serviceAvailable } from '@/lib/extras';
 import { rateLimited } from '@/lib/rateLimit';
@@ -43,9 +43,10 @@ export async function createOrder(fd: FormData) {
   if (!config.config.tariffs.some((t) => t.id === input.tariffId)) fail('/orders/new', 'Выберите тариф');
   const others = positions(fd);
   if (others.some((x) => !/^https:\/\/\S+$/i.test(x.url))) fail('/orders/new', 'Проверьте ссылки позиций');
+  const selection = readOptions(fd);
   let result;
   try {
-    result = calculate(config, input, true, config.s.px_handling, others);
+    result = calculate(config, input, true, config.s.px_handling, others, selection);
   } catch {
     fail('/orders/new', 'Проверьте цену, количество и вес');
   }
@@ -58,7 +59,15 @@ export async function createOrder(fd: FormData) {
       size: str(fd, 'size') || null,
       color: str(fd, 'color') || null,
       client_price_cny: currency === 'CNY' ? price : null,
-      px_request: { ...input, others, rate: config.config.rate, date: new Date().toISOString(), estimated: result.e.total },
+      px_request: {
+        ...input,
+        others,
+        selection: { ...selection, services: result.lines.map((l) => l.id) },
+        requested: result.lines.map((l) => l.name),
+        rate: config.config.rate,
+        date: new Date().toISOString(),
+        estimated: result.e.total,
+      },
       qty,
       comment: str(fd, 'comment') || null,
     })

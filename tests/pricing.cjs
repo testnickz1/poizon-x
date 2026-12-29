@@ -11,8 +11,8 @@ require.extensions['.ts'] = (m, p) =>
 const { quote, margin } = require('../src/lib/benefits.ts');
 const { estimate, deliveryCost } = require('../src/lib/pricing.ts');
 const { ruleFee, matchRules, round2 } = require('../src/lib/commission.ts');
-const lite = { code: 'LITE', low: 10000, high: 20000, price: 299, budget: 140, reserve: 80, cap: 0 };
-const plus = { ...lite, code: 'PLUS', high: 40000, price: 999, budget: 700 };
+const lite = { code: 'LITE', low: 3000, high: 20000, price: 299, budget: 140, reserve: 80, cap: 0 };
+const plus = { ...lite, code: 'PLUS', low: 5000, high: 40000, price: 999, budget: 700 };
 const black = { ...plus, code: 'BLACK', low: 0, high: null, price: 2499, budget: 1250, reserve: 650, cap: 500 };
 const t = { goods: 20000, commission: 700, insurance: 900, delivery: 975, handling: 164, covered: true, factor: 1.3, minMargin: 0 };
 const plans = [lite, plus, black];
@@ -32,7 +32,11 @@ assert.deepEqual(
   [27.1, 41.1, 159.1],
 );
 for (const [goods, expected] of [
-  [9999.99, '001'],
+  [2999.99, '001'],
+  [3000, '101'],
+  [4999.99, '101'],
+  [5000, '111'],
+  [9999.99, '111'],
   [10000, '111'],
   [20000, '111'],
   [20000.01, '011'],
@@ -83,3 +87,13 @@ const cart = cartEstimate({ ...input, weightKg: 1.5, tariffId: 'car' }, [{ price
 });
 assert.deepEqual([cart.goods, cart.commission, cart.insurance, cart.delivery], [7700, 700, 346.5, 975]);
 console.log('Mixed currency, single package and order fee OK');
+
+// LITE thresholds apply to goods only, even when delivery raises the final price.
+const sampleLite = quote({ ...t, goods: 6750, insurance: 303.75, delivery: 1300 }, lite);
+assert.deepEqual([sampleLite.ordinary, sampleLite.total, sampleLite.saving], [9053.75, 8697.81, 56.94]);
+const belowLite = quote({ ...t, goods: 2999, insurance: 134.96, delivery: 1300 }, lite);
+assert.deepEqual([belowLite.eligible, belowLite.spent, belowLite.total], [false, 0, 5133.96]);
+const firstLite = quote({ ...t, goods: 10000, insurance: 450, delivery: 1300 }, lite);
+assert.deepEqual([firstLite.fee, firstLite.insurance, firstLite.ordinary - firstLite.total, firstLite.saving],
+  [420, 337.5, 392.5, 93.5]);
+console.log('LITE minimum and standalone monthly payment OK');

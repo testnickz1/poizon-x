@@ -1,3 +1,4 @@
+import PlanBanner from '@/components/PlanBanner';
 import Link from 'next/link';
 import { ShoppingBag, Send, Calculator, MessageCircle, Megaphone, Wallet, MapPin, Inbox, Gift } from 'lucide-react';
 import { requireUser } from '@/lib/auth';
@@ -88,6 +89,8 @@ export default async function HomePage() {
           </Link>
         </div>
       </div>
+
+      <PlanBanner user={u.id} />
 
       <div className="tiles">
         <Link href="/orders/new" className="tile">

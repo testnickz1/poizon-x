@@ -1,3 +1,4 @@
+import { serviceAvailable, serviceAmount, type ExtraService } from './extras';
 import { db } from './db';
 import { getSettings } from './settings';
 import { cartEstimate, type Position, type EstimateInput, type EstimateConfig } from './pricing';
@@ -15,7 +16,7 @@ export async function membership(user: string) {
   return data as Period | null;
 }
 export async function pricing(user: string) {
-  const [s, period, r, t, p] = await Promise.all([
+  const [s, period, r, t, p, services] = await Promise.all([
     getSettings(),
     membership(user),
     db()
@@ -26,8 +27,14 @@ export async function pricing(user: string) {
       .order('min_kg'),
     db().from('delivery_tariffs').select('id,name,per_kg,min_cost,days').eq('active', true).eq('client_rub', true).order('sort'),
     db().from('px_plans').select('code,price,low,high,budget,reserve,cap,features,version').order('price'),
+    db()
+      .from('extra_services')
+      .select('id,name,description,calc_type,value,methods,categories,client_choice,active,included')
+      .eq('active', true)
+      .eq('client_choice', true)
+      .order('sort'),
   ]);
-  if (!r.data || !t.data || !p.data || s.px_insurance == null) throw Error('Не загружены тарифы');
+  if (!services.data || !r.data || !t.data || !p.data || s.px_insurance == null) throw Error('Не загружены тарифы');
   const config: EstimateConfig = {
     rate: s.cny_rate,
     fallbackFee: s.service_fee,
@@ -35,17 +42,50 @@ export async function pricing(user: string) {
     rules: r.data,
     tariffs: t.data,
   };
-  return { s, config, period, plans: p.data as Plan[] };
+  return {
+    s,
+    config,
+    period,
+    services: services.data.filter((x) => x.active && x.client_choice) as (ExtraService & { included: string[] })[],
+    plans: p.data as Plan[],
+  };
 }
 export type Pricing = Awaited<ReturnType<typeof pricing>>;
+export type Options = { services: string[] };
+export function readOptions(fd: FormData): Options {
+  return {
+    services: Array.from(new Set(fd.getAll('optional_service').map(String))),
+  };
+}
 export function calculate(
   data: Pricing,
   input: EstimateInput,
   covered: boolean,
   handling = data.s.px_handling,
   others: Position[] = [],
+  selection: Options = { services: [] },
 ) {
+  // The client chooses extra services only. Both fees come from server rules.
   const e = cartEstimate(input, others, data.config);
+  const selectedServices = data.services.filter(
+    (s) => selection.services.includes(s.id) && serviceAvailable(s, e.tariffName ?? '', input.category),
+  );
+  const lines = selectedServices.map((s) => ({
+    id: s.id,
+    name: s.name,
+    amount: serviceAmount(s, {
+      weight: input.weightKg,
+      places: 1,
+      goodsRub: e.goods,
+      delivery: e.delivery,
+      commission: e.commission,
+      insurance: e.insurance,
+    }),
+    included: s.included ?? [],
+  }));
+  const extra = (code?: string) => round2(lines.reduce((sum, l) => sum + (code && l.included.includes(code) ? 0 : l.amount), 0));
+  e.total = round2(e.goods + e.commission + e.insurance + e.delivery + extra());
+
   const terms: Terms = {
     ...e,
     delivery: input.weightKg && e.tariffName ? e.delivery : null,
@@ -56,11 +96,16 @@ export function calculate(
   };
   const current = data.period ?? undefined;
   const options = [undefined, ...data.plans].map((plan) => {
-    const { x, spent, review, ...q } = quote(terms, plan, current);
-    return { ...q, review: review.length > 0, available: !current || !plan || plan.code === current.plan.code };
+    const services = extra(plan?.code);
+    const { x, spent, review, ...q } = quote({ ...terms, extras: services }, plan, current);
+    q.ordinary = e.total;
+    q.saving = round2(q.ordinary - q.withPlan);
+    const limits = current?.plan.code === plan?.code && current ? current.plan : plan;
+    const threshold = limits && !q.eligible ? {low:limits.low,high:limits.high} : null;
+    return { ...q, threshold, services, review: review.length > 0, available: !current || !plan || plan.code === current.plan.code };
   });
   const selected = quote({ ...terms, delivery: null }, current?.plan, current);
-  return { e, terms, options, selected };
+  return { e, terms, options, selected, lines, standardFee: e.commission, standardInsurance: e.insurance };
 }
 export function lockInfo(period: Period | null) {
   return {

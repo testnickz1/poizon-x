@@ -50,6 +50,7 @@ export default async function AdminOrder({
             <KV k="Цвет">{o.color || '—'}</KV>
             {o.variant && <KV k="Вариант (старый формат)">{o.variant}</KV>}
             <KV k="Цена от клиента">{o.client_price_cny != null ? cny(o.client_price_cny) + ' за шт.' : '—'}</KV>
+            {o.px_request?.selection && <p>Допуслуги · {o.px_request.requested?.join(', ') || 'не выбраны'}</p>}
             {o.px_request && (
               <p>
                 Оценка заявки {money(o.px_request.estimated)} · {o.px_request.currency} · {o.px_request.category} ·{' '}
@@ -101,6 +102,7 @@ export default async function AdminOrder({
               defaultValue={o.px_quote?.unitPrice ?? o.px_request?.priceCny ?? o.price_cny ?? o.client_price_cny}
             />
           </label>
+
           {o.px_request && (
             <>
               {(o.px_quote?.others ?? o.px_request.others ?? []).map((x: import('@/lib/pricing').Position, i: number) => (
