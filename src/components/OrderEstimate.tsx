@@ -60,6 +60,7 @@ export default function OrderEstimate({ choices }: { choices: Choices }) {
   // Compare identical baskets. Monthly membership is paid separately.
   const orders = (result?.options ?? []).map(q => ({...q, orderSaving:round2(q.ordinary-q.total)}));
   const standard = orders[0];
+  const activeOffer = orders.find(q => q.code === choices.active);
   const rateFor = (code?: string) => choices.cashback.find(x => x.code === code)?.pct ?? 0;
   const rate = rateFor(choices.active);
   const plus = orders.find((x) => x.code === 'PLUS');
@@ -158,7 +159,7 @@ export default function OrderEstimate({ choices }: { choices: Choices }) {
               <input name="optional_service" value={s.id} type="checkbox" />
               <span>
                 {s.name}
-                {s.included?.includes('PLUS') && <small>Входит в X PLUS</small>}
+                {s.included?.length > 0 && <small>Входит в {[...new Set([...s.included, ...(s.included.includes('PLUS') ? ['BLACK'] : [])])].join(', ')}</small>}
               </span>
               <b>
                 {line && !(standard?.delivery == null && ['per_kg', 'percent_delivery'].includes(s.calc_type))
@@ -200,7 +201,17 @@ export default function OrderEstimate({ choices }: { choices: Choices }) {
               </div>
               <p className="xs muted mt">Ставка фиксируется при оплате. Кэшбэк за товары поступит на баланс после приёмки на складе.</p>
             </div>
-            {plus && (
+            {activeOffer && (
+              <div className="card">
+                <div className="row between"><b>Ваш заказ с X {activeOffer.code}</b><b>{money(activeOffer.total)}</b></div>
+                <p className="small mt">Экономия на комиссии и страховке {money(activeOffer.spent)}</p>
+                <p className="xs muted">{activeOffer.remaining === null ? 'Без месячного лимита' : 'После оплаты останется ' + money(activeOffer.remaining)}
+                  {activeOffer.reason && ' · ' + activeOffer.reason}</p>
+                {activeOffer.k > 0 && <p className="small">Скидка на доставку {money(activeOffer.k)}</p>}
+                <p className="xs muted">{activeOffer.delivery === null ? 'Доставка пока не учтена.' : 'С учётом предварительной доставки.'} Доставка оплачивается отдельно после взвешивания.</p>
+              </div>
+            )}
+            {plus && !choices.active && (
               <section className="saving-hero plus-offer">
                 <div className="saving-label">
                   <BadgePercent size={21} />X PLUS · {money(choices.plusPrice)} / месяц
@@ -235,7 +246,7 @@ export default function OrderEstimate({ choices }: { choices: Choices }) {
                             ? 'С X PLUS дороже на ' + money(-plus.orderSaving)
                             : 'Одинаковая цена'}
                     </b>
-                    {plus.reason && <p className="saving-caption">{plus.reason} · скидки на сборы не действуют</p>}
+                    {plus.reason && <p className="saving-caption">{plus.reason}</p>}
                   </>
                 )}
                 <div className="plus-equation">
@@ -245,11 +256,7 @@ export default function OrderEstimate({ choices }: { choices: Choices }) {
                   <span>
                     Страховой сбор <b>{money(plus.insurance)}</b>
                   </span>
-                  {plus.extra > 0 && (
-                    <span>
-                      Доплата <b>{money(plus.extra)}</b>
-                    </span>
-                  )}
+                  <span>Остаток лимита после заказа <b>{money(plus.remaining)}</b></span>
                   {result.lines.length > 0 && (
                     <span>
                       Допуслуги <b>{money(plus.services)}</b>
@@ -313,7 +320,7 @@ export default function OrderEstimate({ choices }: { choices: Choices }) {
                   </summary>
                   <div className="small stack">
                     <p>
-                      Комиссия {money(q.fee)} · страховой сбор {money(q.insurance)} · доплата {money(q.extra)}
+                      Комиссия {money(q.fee)} · страховой сбор {money(q.insurance)} · скидка на сборы {money(q.spent)}
                     </p>
                     <p>
                       {q.delivery === null ? 'Доставка уточняется' : 'Доставка ' + money(q.delivery)}
@@ -326,7 +333,7 @@ export default function OrderEstimate({ choices }: { choices: Choices }) {
                           Заказ {money(q.total)} · {q.charge ? 'подключение ' + money(q.charge) : 'подписка оплачена'}
                         </p>
                         <p>
-                          Остаток льгот {money(q.remaining)} {q.reason}
+                           {q.remaining === null ? 'Экономия на сборах без лимита' : 'Остаток лимита после заказа ' + money(q.remaining)} {q.reason}
                         </p>
                       </>
                     )}

@@ -72,7 +72,7 @@ export function Preview() {
                   <b>
                     {x.code} · {money(x.total)}
                   </b>{' '}
-                  · с подключением {money(x.withPlan)} · сборы {money(x.fees)} · доплата {money(x.extra)} ·{' '}
+                  · с подключением {money(x.withPlan)} · сборы {money(x.fees)} · экономия на сборах {money(x.spent)} ·{' '}
                   {x.delivery === null ? 'Доставка уточняется' : money(x.delivery)} {x.review && '· проверка маржи'}
                 </div>
               ))}
@@ -89,10 +89,10 @@ export function Reserve() {
       type="button"
       onClick={(e) => {
         const f = new FormData(e.currentTarget.form!);
-        set(money(0.9 * Number(f.get('price')) - 1.1 * (Number(f.get('budget')) + Number(f.get('reserve')))));
+        set(money(0.9 * Number(f.get('price')) - 1.1 * Number(f.get('reserve'))));
       }}
     >
-      Запас по модели · {result || 'рассчитать'}
+      После резерва, до расходов на заказы · {result || 'рассчитать'}
     </button>
   );
 }

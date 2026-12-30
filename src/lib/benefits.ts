@@ -19,66 +19,64 @@ export type Terms = {
   delivery: number | null;
   handling: number;
   covered: boolean;
-  factor: number;
   minMargin: number;
   actualMargin?: number;
   extras?: number;
   discount?: number;
 };
-export function shippingDiscount(d: number, balance: number, used: number, plan: Plan) {
-  return plan.code === 'BLACK' ? Math.min(product(amount(d), 0.1), Math.max(0, round2(plan.cap - used)), amount(balance)) : 0;
+export function includedFor(included: string[] | null | undefined, code?: string) {
+  return !!code && !!included && (included.includes(code) || (code === 'BLACK' && included.includes('PLUS')));
 }
+
+export function shippingDiscount(delivery: number, used: number, plan: Plan) {
+  if (plan.code !== 'BLACK') return 0;
+  const left = Math.max(0, round2(plan.cap - amount(used)));
+  return Math.min(product(amount(delivery), 0.1), left);
+}
+
+// Round each discount to kopecks, then split a partial discount proportionally.
 export function quote(t: Terms, p?: Plan, period?: Period) {
-  const { goods: v, commission: c, insurance: i, handling: h, delivery: d, factor } = t;
-  const extras = t.extras ?? 0,
-    discount = t.discount ?? 0;
-  [v, c, i, h, d ?? 0, extras, discount, t.minMargin].forEach(amount);
-  if (!v || factor < 1 || factor > 10 || !Number.isFinite(factor)) throw Error('Проверьте цену и коэффициент');
-  const paid = !!p && period?.plan.code === p.code;
-  if (p && paid) p = period!.plan;
-  const eligible = !!p && v >= p.low && (p.high === null || v <= p.high);
-  const balance = amount(paid ? period!.remaining : (p?.budget ?? 0)),
-    used = amount(paid ? period!.used : 0);
-  const base = round2(c + i),
-    x = round2(h + product(v, 0.01));
-  const lite = p?.code === 'LITE';
-  const fee = !eligible ? c : lite ? product(c, 0.6) : 0;
-  const insurance = !eligible ? i : lite ? product(i, 0.75) : 0;
-  const a = round2(fee + insurance);
-  // integer kopecks, factor in hundredths. Round the excess UP to a whole ruble.
-  const minimum = eligible ? Math.ceil((Math.max(0, Math.round((x - balance) * 100)) * Math.round(factor * 100)) / 10000) : 0;
-  const fees = Math.max(a, minimum);
-  const left = eligible ? Math.max(0, round2(balance - x)) : balance;
-  const k = eligible ? shippingDiscount(d ?? 0, left, used, p!) : 0;
-  const charge = paid ? 0 : (p?.price ?? 0);
-  const total = amount(round2(v + fees + (d ?? 0) - k + extras - discount));
-  const ordinary = round2(v + base + (d ?? 0) + extras - discount);
-  const reasons: string[] = [];
-  if (!t.covered) reasons.push('Нет подтверждения покрытия на полную стоимость');
-  if (Math.round(base * 100) * 9 < Math.round(x * 100) * 11) reasons.push('Обычные сборы не покрывают расходы с запасом');
-  if (fees > base) reasons.push('Доплата превышает обычные сборы');
+  const { goods, commission, insurance: standardInsurance, handling, delivery } = t;
+  const extras = t.extras ?? 0, discount = t.discount ?? 0;
+  [goods, commission, standardInsurance, handling, delivery ?? 0, extras, discount, t.minMargin].forEach(amount);
+  if (!goods) throw Error('Проверьте цену');
+  const current = period && period.plan.code === p?.code ? period : undefined;
+  const plan = current?.plan ?? p;
+  const unlimited = plan?.code === 'BLACK';
+  const eligible = unlimited || (!!plan && goods >= plan.low && (plan.high === null || goods <= plan.high));
+  const balance = amount(current?.remaining ?? plan?.budget ?? 0);
+  const used = amount(current?.used ?? 0);
+  const rate = !eligible ? 0 : plan?.code === 'LITE' ? 0.5 : 1;
+  const feeDiscount = product(commission, rate);
+  const insuranceDiscount = product(standardInsurance, rate);
+  const potential = round2(feeDiscount + insuranceDiscount);
+  const spent = unlimited ? potential : Math.min(balance, potential);
+  const partial = spent < potential;
+  const fromFee = partial ? Math.min(feeDiscount, round2(spent * feeDiscount / potential)) : feeDiscount;
+  const fee = round2(commission - fromFee);
+  const insurance = round2(standardInsurance - round2(spent - fromFee));
+  const fees = round2(fee + insurance);
+  const k = plan ? shippingDiscount(delivery ?? 0, used, plan) : 0;
+  const charge = current ? 0 : (plan?.price ?? 0);
+  const total = amount(round2(goods + fees + (delivery ?? 0) - k + extras - discount));
+  const base = round2(commission + standardInsurance);
+  const ordinary = round2(goods + base + (delivery ?? 0) + extras - discount);
+  // Internal expense is only used for reporting and staff review.
+  const x = round2(handling + product(goods, 0.01));
+  const review: string[] = [];
+  if (!t.covered) review.push('Нет подтверждения покрытия на полную стоимость');
+  if (Math.round(base * 100) * 9 < Math.round(x * 100) * 11) review.push('Обычные сборы не покрывают расходы с запасом');
   if (t.actualMargin !== undefined && (!Number.isFinite(t.actualMargin) || t.actualMargin < t.minMargin))
-    reasons.push('Маржа ниже минимума');
+    review.push('Маржа ниже минимума');
   return {
-    code: p?.code ?? 'Обычный',
-    eligible,
-    fee,
-    insurance,
-    fees,
-    extra: round2(fees - a),
-    delivery: d === null ? null : round2(d - k),
-    k,
-    remaining: round2(left - k),
-    used: round2(used + k),
-    charge,
-    total,
-    ordinary,
-    withPlan: round2(total + charge),
-    saving: round2(ordinary - total - charge),
-    reason: p && !eligible ? 'Вне диапазона тарифа' : '',
-    review: reasons,
-    x,
-    spent: round2(balance - left + k),
+    code: plan?.code ?? 'Обычный', eligible, fee, insurance, fees, extra: 0,
+    delivery: delivery === null ? null : round2(delivery - k), k,
+    remaining: unlimited ? null : round2(balance - spent),
+    used: round2(used + k), charge, total, ordinary,
+    withPlan: round2(total + charge), saving: round2(ordinary - total - charge),
+    reason: plan && !eligible ? 'Вне диапазона тарифа' : partial
+      ? (spent ? 'Применён остаток лимита' : 'Лимит экономии исчерпан') : '',
+    review, x, spent,
   };
 }
 export function margin(plan: Plan, fees: number, cost: number, k: number, other = 0, net = 0) {

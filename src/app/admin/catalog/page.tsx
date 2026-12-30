@@ -186,18 +186,19 @@ export default async function Catalog({ searchParams: f }: { searchParams: Recor
                 price: 'Цена',
                 low: 'От',
                 high: 'До',
-                budget: 'Бюджет',
+                budget: 'Лимит экономии на сборах за месяц, ₽',
                 reserve: 'Резерв',
-                cap: 'Лимит доставки',
+                cap: 'Лимит скидки на доставку за месяц, ₽',
                 cashback_pct: 'Кэшбэк за товары, % (для новых периодов)',
               }).map(([k, title]) => (
                 <label key={k} className="field">
-                  {title}
+                  {k === 'budget' && t.code === 'BLACK' ? 'Экономия без лимита (0)' : title}
                   <input
                     type="number"
                     min="0"
                     step=".01"
                     name={k}
+                    readOnly={(['low','high','budget'].includes(k) && t.code === 'BLACK') || (k === 'cap' && t.code !== 'BLACK')}
                     max={k === 'cashback_pct' ? 100 : undefined}
                     defaultValue={String(t[k as keyof typeof t] ?? '')}
                     required={k !== 'high'}

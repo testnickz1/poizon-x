@@ -49,6 +49,11 @@ export async function savePlan(f: FormData) {
     if (!Number.isFinite(num(f, k)) || num(f, k) < 0 || num(f, k) > 1e8) fail(back, 'Проверьте значения');
     row[k] = k === 'high' && !str(f, k) ? null : num(f, k);
   }
+  if (str(f, 'code') === 'BLACK') {
+    row.budget = 0;
+    row.low = 0;
+    row.high = null;
+  } else row.cap = 0;
   const { data } = await db()
     .from('px_plans')
     .update(row)

@@ -15,7 +15,7 @@ export default async function PlanBanner({ period }: { period: Period | null }) 
       </div>
       <div className="xp-kicker"><Sparkles size={14} /> {period ? 'МОЯ ПОДПИСКА' : 'ПОДПИСКИ POIZON X'}</div>
       <strong>{period ? 'X ' + code : 'Меньше сборов за выкуп'}</strong>
-      <span>{period ? 'Остаток ' + money(period.remaining) + ' до ' + dateRu(period.ends_at) :
+      <span>{period ? (period.plan.code === 'BLACK' ? 'Безлимитная экономия' : 'Остаток ' + money(period.remaining)) + ' до ' + dateRu(period.ends_at) :
         'От ' + money(prices.data![0].price) + ' в месяц'}</span>
       <b>{period ? 'Мои льготы' : 'Сравнить тарифы'} <ArrowUpRight size={16}/></b>
     </Link>

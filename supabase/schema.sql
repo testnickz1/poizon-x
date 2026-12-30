@@ -669,11 +669,16 @@ create table if not exists px_plans(
  low numeric(12,2) not null check(low>=0),high numeric(12,2) check(high>=low),
  budget numeric(12,2) not null check(budget>=0),reserve numeric(12,2) not null check(reserve>=0),
  cap numeric(12,2) not null check(cap>=0), features text not null, version int not null default 1);
-insert into px_plans(code,price,low,high,budget,reserve,cap,features) values
- ('LITE',299,3000,20000,140,80,0,'Фотоотчёт'),
- ('PLUS',999,5000,40000,700,80,0,'Фото и видео, проверка размера, цвета и артикула, защитная упаковка, приоритетный выкуп и поддержка'),
- ('BLACK',2499,0,null,1250,650,500,'Всё из PLUS, персональный менеджер и приоритетная обработка')
-on conflict do nothing;
+-- Version 2 budgets measure actual discounts. BLACK has no fee limit.
+alter table px_plans add column if not exists savings_model smallint not null default 1;
+alter table px_plans alter column savings_model set default 2;
+insert into px_plans as old(code,price,low,high,budget,reserve,cap,features) values
+ ('LITE',299,3000,20000,3000,80,0,'Бесплатный фотоотчёт'),
+ ('PLUS',999,5000,40000,15000,80,0,'Бесплатные фото и видео товара, проверка размера, цвета и артикула, защитная упаковка, приоритетный выкуп и поддержка'),
+ ('BLACK',2499,0,null,0,650,1000,'Все преимущества PLUS, персональный менеджер и максимальный приоритет обслуживания')
+on conflict(code) do update set price=excluded.price,low=excluded.low,high=excluded.high,
+ budget=excluded.budget,cap=excluded.cap,features=excluded.features,savings_model=2,version=old.version+1
+ where old.savings_model=1;
 create table if not exists px_periods(
  id uuid primary key,user_id uuid not null references users,plan jsonb not null,remaining numeric(12,2) not null check(remaining>=0),
  used numeric(12,2) not null default 0 check(used>=0),starts_at timestamptz not null default now(),ends_at timestamptz not null);
@@ -682,6 +687,9 @@ create table if not exists px_usage(
  ref uuid primary key,period uuid not null references px_periods,kind text not null,spent numeric(12,2) not null check(spent>=0),
  shipping numeric(12,2) not null check(shipping between 0 and spent),fees numeric(12,2) not null,expense numeric(12,2) not null,
  created_at timestamptz not null default now(),released_at timestamptz,retained numeric(12,2) not null default 0);
+-- Legacy spent/expense remain intact for historical reporting.
+alter table px_usage add column if not exists fee_saved numeric(12,2) check(fee_saved>=0);
+alter table px_usage add column if not exists cancellation_expense numeric(12,2) check(cancellation_expense>=0);
 create table if not exists px_catalog(
  id uuid primary key default gen_random_uuid(),category text,brand text not null,model text not null,color text,sku text,grid text,size text,
  url text,photo text,currency text not null default 'CNY' check(currency in ('CNY','RUB')),price numeric(12,2) check(price>0),purchase numeric(12,2) check(purchase>=0),
@@ -733,9 +741,20 @@ begin
  if state in ('delivered','at_warehouse') then raise exception 'LOCKED'; end if;
  select * into r from px_usage where ref=ref_id and released_at is null for update;
  if found then
- retained_cost:=least(r.spent,round(incurred,2));
- update px_periods set remaining=remaining+r.spent-retained_cost,used=used-greatest(0,r.shipping-retained_cost) where id=r.period;
- update px_usage set released_at=now(),retained=retained_cost where ref=ref_id;
+ if r.fee_saved is not null then
+   -- Refund the actual benefit once. Internal costs are recorded separately.
+   update px_periods set
+     remaining=case when plan->>'code'='BLACK' then 0 else
+       greatest(0,(plan->>'budget')::numeric - coalesce((select sum(u.fee_saved)
+         from px_usage u where u.period=r.period and u.released_at is null and u.ref<>r.ref),0)) end,
+     used=greatest(0,used-r.shipping)
+   where id=r.period;
+   update px_usage set released_at=now(),retained=0,cancellation_expense=round(incurred,2) where ref=ref_id;
+ else
+   retained_cost:=least(r.spent,round(incurred,2));
+   update px_periods set remaining=remaining+r.spent-retained_cost,used=used-greatest(0,r.shipping-retained_cost) where id=r.period;
+   update px_usage set released_at=now(),retained=retained_cost where ref=ref_id;
+ end if;
  end if;
  select greatest(0,-sum(t.amount)) into refund from transactions t where t.ref_id=px_cancel.ref_id and t.user_id=who and t.kind in ('order','shipment','refund');
  if refund>0 then perform apply_tx(who,refund,'refund','Возврат при отмене',ref_id,staff); end if;
@@ -808,7 +827,7 @@ insert into commission_rules(id,name,category,fee_type,value,minimum,active) val
 
 insert into extra_services(id,name,value,active,included) values
 ('03809123-4873-5ab6-aa04-0df3ede0181c','Сервисный сбор бота',99,False,'{}'),
-('8a883fbe-b0a4-548a-a770-447b0fef6974','Стандартная проверка товара',0,False,'{}'),
+('8a883fbe-b0a4-548a-a770-447b0fef6974','Стандартная проверка товара',0,False,'{PLUS,BLACK}'),
 ('70f0499f-231e-5e25-a2e8-37c3ebdb3550','Дополнительный фотоотчёт',199,False,'{LITE,PLUS,BLACK}'),
 ('6ad210a5-f464-5f36-8506-77d5a474185d','Видеообзор товара',349,False,'{PLUS,BLACK}'),
 ('019af394-e1f1-5b0c-b1de-bcc2789f0571','Дополнительные замеры',199,False,'{}'),
@@ -816,10 +835,15 @@ insert into extra_services(id,name,value,active,included) values
 ('31f79fe0-17d6-5c72-95c9-11e1dce0f081','Усиленная упаковка',299,False,'{PLUS,BLACK}'),
 ('beba019f-72a7-51d7-8fca-319523b6c253','Защита обувной коробки',249,False,'{}'),
 ('a86438f6-3b9f-5bb9-acf9-92f74a9d08cc','Вакуумная упаковка',249,False,'{}'),
-('3b3445fb-4e7d-57d3-8d68-7360a2c5038c','Приоритетная обработка',399,False,'{BLACK}'),
+('3b3445fb-4e7d-57d3-8d68-7360a2c5038c','Приоритетная обработка',399,False,'{PLUS,BLACK}'),
 ('8a27ee81-0c12-5c4d-80b2-3d755c2fe83b','Поиск товара менеджером',299,False,'{}'),
 ('b8c62a70-8ae2-5464-b01b-7b8b7c534b7c','Оформление возврата в Китае',490,False,'{}') on conflict do nothing;
 
+update extra_services set included=array_append(included,'PLUS')
+where id in ('8a883fbe-b0a4-548a-a770-447b0fef6974','3b3445fb-4e7d-57d3-8d68-7360a2c5038c')
+ and not ('PLUS'=any(included));
+update extra_services set included=array_append(included,'BLACK')
+where id='8a883fbe-b0a4-548a-a770-447b0fef6974' and not ('BLACK'=any(included));
 insert into delivery_tariffs(id,name,per_kg,days,client_rub,sort) values
 ('b1887757-87a9-5401-8deb-f37eab24b583','Обычная авто',650,'20–25 дней',True,1),
 ('6c66b112-a792-5d07-8ef1-f003aff0c1e8','Быстрая авто',1600,'10 дней',True,2),
@@ -908,13 +932,29 @@ update px_periods p set plan=jsonb_set(p.plan,'{cashback_pct}',to_jsonb(t.cashba
 from px_plans t where p.plan->>'code'=t.code and not (p.plan ? 'cashback_pct') and p.ends_at>now();
 alter table orders add column if not exists cashback_pct numeric(5,2) check (cashback_pct between 0 and 100);
 
+-- Upgrade open periods once. Preserve original terms, payments and expiry dates.
+alter table px_periods add column if not exists previous_plan jsonb;
+update px_usage u set fee_saved=case when u.kind='order' then coalesce((
+ select greatest(0,(o.px_quote->>'ordinary')::numeric-o.total_rub)
+ from orders o where o.id=u.ref),0) else 0 end
+from px_periods p where p.id=u.period and p.ends_at>now() and p.plan->>'savings_model' is distinct from '2'
+ and u.fee_saved is null and u.released_at is null;
+update px_periods p set previous_plan=p.plan,
+ plan=p.plan || jsonb_build_object('budget',t.budget,'cap',t.cap,'features',t.features,
+   'low',t.low,'high',t.high,'savings_model',2),
+ remaining=greatest(0,t.budget-coalesce((select sum(u.fee_saved) from px_usage u
+   where u.period=p.id and u.released_at is null),0)),
+ used=coalesce((select sum(u.shipping) from px_usage u where u.period=p.id and u.released_at is null),0)
+from px_plans t where p.plan->>'code'=t.code and p.ends_at>now() and p.plan->>'savings_model' is distinct from '2';
+
 create or replace function px_pay(who uuid,ref_id uuid,shipping boolean,expected numeric,revision text) returns boolean language plpgsql set search_path=public as $$
 declare q jsonb; total numeric; state text; n int; p px_periods; delta numeric; k numeric; kind text;
+ goods numeric; c numeric; ins numeric; rate numeric; expected_discount numeric; delivery numeric;
 begin
  perform 1 from users where id=who and deleted_at is null for update;
  if not found then raise exception 'USER'; end if;
  if shipping then
- select px_quote,cost_rub,status,no into strict q,total,state,n from shipments where id=ref_id and user_id=who for update;
+ select px_quote,cost_rub,status,no,delivery_rub into strict q,total,state,n,delivery from shipments where id=ref_id and user_id=who for update;
  kind:='shipment';
  else
  select px_quote,total_rub,status,no into strict q,total,state,n from orders where id=ref_id and user_id=who for update;
@@ -927,10 +967,34 @@ begin
  if not shipping and ((q->>'covered')::boolean is not true or not exists(select from settings where key='px_cover' and value='true'::jsonb)) then raise exception 'COVER'; end if;
  if p.id is distinct from (q->>'period')::uuid then raise exception 'STALE'; end if;
  if p.id is not null then
- delta:=(q->>'spent')::numeric; k:=(q->>'k')::numeric;
- if p.remaining is distinct from (q->>'before')::numeric or p.used is distinct from (q->>'usedBefore')::numeric or delta>p.remaining or p.used+k>(p.plan->>'cap')::numeric then raise exception 'STALE'; end if;
- update px_periods set remaining=remaining-delta, used=used+k where id=p.id;
- insert into px_usage(ref,period,kind,spent,shipping,fees,expense) values(ref_id,p.id,kind,delta,k,(q->>'fees')::numeric,(q->>'x')::numeric);
+ if q->>'savingsModel' is distinct from '2' then raise exception 'STALE'; end if;
+ k:=(q->>'k')::numeric;
+ if shipping then
+   delta:=0;
+   expected_discount:=case when p.plan->>'code'='BLACK' and not coalesce((q->>'freeDelivery')::boolean,false)
+     then least(round(delivery*0.10,2),greatest(0,(p.plan->>'cap')::numeric-p.used)) else 0 end;
+   if k is distinct from expected_discount or (q->>'spent')::numeric is distinct from k
+     or (k>0 and p.used is distinct from (q->>'usedBefore')::numeric) then raise exception 'STALE'; end if;
+ else
+   goods:=(q->>'goods')::numeric;
+   c:=(q#>>'{terms,commission}')::numeric;
+   ins:=(q#>>'{terms,insurance}')::numeric;
+   if goods is null or goods<=0 or c is null or ins is null or c<0 or ins<0 or k is distinct from 0 then raise exception 'STALE'; end if;
+   rate:=case when p.plan->>'code'='BLACK' then 1
+     when goods<(p.plan->>'low')::numeric or goods>(p.plan->>'high')::numeric then 0
+     when p.plan->>'code'='LITE' then 0.5 else 1 end;
+   delta:=round(c*rate,2)+round(ins*rate,2);
+   if p.plan->>'code'<>'BLACK' then
+     if delta>0 and p.remaining is distinct from (q->>'before')::numeric then raise exception 'STALE'; end if;
+     delta:=least(delta,p.remaining);
+   end if;
+   if (q->>'spent')::numeric is distinct from delta or (q->>'fees')::numeric is distinct from c+ins-delta
+     or total<>goods+c+ins-delta then raise exception 'STALE'; end if;
+ end if;
+ update px_periods set remaining=case when plan->>'code'='BLACK' then 0 else remaining-delta end,
+   used=used+k where id=p.id;
+ insert into px_usage(ref,period,kind,spent,shipping,fees,expense,fee_saved)
+ values(ref_id,p.id,kind,delta+k,k,(q->>'fees')::numeric,(q->>'x')::numeric,delta);
  end if;
  end if;
  perform apply_tx(who,-total,kind,case when shipping then 'Оплата отправления #' else 'Оплата заказа #' end||n,ref_id,who);

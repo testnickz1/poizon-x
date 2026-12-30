@@ -1,3 +1,4 @@
+import { includedFor } from '@/lib/benefits';
 import { membership } from '@/lib/quotes';
 import Link from 'next/link';
 import { Package } from 'lucide-react';
@@ -19,7 +20,7 @@ export default async function NewShipmentPage({ searchParams }: { searchParams: 
     db().from('extra_services').select('*').eq('active', true).eq('client_choice', true).order('sort').order('name'),
   ]);
   const period = await membership(u.id);
-  const included = new Set(servicesData?.filter((x) => period && x.included?.includes(period.plan.code)).map((x) => x.id));
+  const included = new Set(servicesData?.filter((x) => includedFor(x.included, period?.plan.code)).map((x) => x.id));
   const services: ExtraService[] = (servicesData ?? []).map((x) => ({
     id: x.id,
     name: x.name,

@@ -16,7 +16,9 @@ export default async function CalculatorPage({ searchParams }: { searchParams: {
       <Flash error={searchParams.error} />
       {p && (
         <div className="card">
-          X {p.plan.code} до {dateRu(p.ends_at)} · доступно {money(p.remaining)} · доставка {money(p.plan.cap - p.used)}
+          X {p.plan.code} до {dateRu(p.ends_at)} · {p.plan.code === 'BLACK'
+            ? 'Сборы без лимита · скидка на доставку ещё ' + money(Math.max(0,p.plan.cap-p.used))
+            : 'Доступная экономия на сборах ' + money(p.remaining)}
         </div>
       )}
       <PriceCalculator data={data} />

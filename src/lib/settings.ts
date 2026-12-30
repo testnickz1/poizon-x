@@ -1,7 +1,6 @@
 import { db } from './db';
 
 export type Settings = {
-  px_factor: number;
   px_margin: number;
   px_purchase: number;
   px_handling: number;
@@ -20,7 +19,6 @@ export type Settings = {
 };
 
 export const DEFAULT_SETTINGS: Settings = {
-  px_factor: 1.3,
   px_margin: 0,
   px_purchase: 0,
   px_handling: 0,

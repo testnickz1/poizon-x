@@ -2,7 +2,7 @@ import { serviceAvailable, serviceAmount, type ExtraService } from './extras';
 import { db } from './db';
 import { getSettings } from './settings';
 import { cartEstimate, type Position, type EstimateInput, type EstimateConfig } from './pricing';
-import { quote, type Period, type Plan, type Terms } from './benefits';
+import { includedFor, quote, type Period, type Plan, type Terms } from './benefits';
 import { round2 } from './moneyMath';
 
 export async function membership(user: string) {
@@ -84,7 +84,7 @@ export function calculate(
     }),
     included: s.included ?? [],
   }));
-  const extra = (code?: string) => round2(lines.reduce((sum, l) => sum + (code && l.included.includes(code) ? 0 : l.amount), 0));
+  const extra = (code?: string) => round2(lines.reduce((sum, l) => sum + (includedFor(l.included, code) ? 0 : l.amount), 0));
   e.total = round2(e.goods + e.commission + e.insurance + e.delivery + extra());
 
   const terms: Terms = {
@@ -92,13 +92,12 @@ export function calculate(
     delivery: input.weightKg && e.tariffName ? e.delivery : null,
     handling,
     covered,
-    factor: data.s.px_factor,
     minMargin: data.s.px_margin,
   };
   const current = data.period ?? undefined;
   const options = [undefined, ...data.plans].map((plan) => {
     const services = extra(plan?.code);
-    const { x, spent, review, ...q } = quote({ ...terms, extras: services }, plan, current);
+    const { x, review, ...q } = quote({ ...terms, extras: services }, plan, current);
     q.ordinary = e.total;
     q.saving = round2(q.ordinary - q.withPlan);
     const limits = current?.plan.code === plan?.code && current ? current.plan : plan;
@@ -110,6 +109,7 @@ export function calculate(
 }
 export function lockInfo(period: Period | null) {
   return {
+    savingsModel: 2,
     version: crypto.randomUUID(),
     date: new Date().toISOString(),
     period: period?.id ?? null,

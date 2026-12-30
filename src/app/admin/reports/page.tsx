@@ -198,7 +198,7 @@ export default async function Report({ searchParams: f }: { searchParams: Record
         <summary>Модель по периодам · оценка</summary>
         {periods.map((p) => {
           const sum = (k: string) =>
-            p.px_usage.reduce((a: number, r: any) => a + (r.released_at ? (k === 'expense' ? r.retained : 0) : r[k]), 0);
+            p.px_usage.reduce((a: number, r: any) => a + (r.released_at ? (k === 'expense' ? (r.cancellation_expense ?? r.retained) : 0) : r[k]), 0);
           return (
             <p key={p.id}>
               {p.plan.code} · {dateRu(p.starts_at)} · {p.user_id} ·{' '}

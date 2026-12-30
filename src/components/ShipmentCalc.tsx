@@ -208,7 +208,7 @@ export default function ShipmentCalc({
   );
   const k =
     black && !perks.some((p) => p.kind === 'free_delivery' && perkRes.ids.includes(p.id))
-      ? shippingDiscount(ctx.delivery, black.remaining, black.used, black.plan)
+      ? shippingDiscount(ctx.delivery, black.used, black.plan)
       : 0;
   const total = round2(base + extras + sumLines(perkRes.lines) - k);
   const adjNoteMissing = adj !== 0 && !adjNote.trim();

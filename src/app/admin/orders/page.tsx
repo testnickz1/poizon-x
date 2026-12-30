@@ -10,14 +10,20 @@ export default async function AdminOrders({ searchParams }: { searchParams: { st
   const status = searchParams.status && ORDER_STATUS[searchParams.status] ? searchParams.status : '';
   const q = (searchParams.q ?? '').replace(/\D/g, '');
 
-  let query = db().from('orders').select('id,no,title,url,status,total_rub,created_at,users!inner(client_no,name)').order('created_at', { ascending: false }).limit(200);
+  let query = db().from('orders').select('id,no,title,url,status,total_rub,created_at,requested:px_request->>planCode,quoted:px_quote->>code,users!inner(client_no,name)').order('created_at', { ascending: false }).limit(200);
   if (status) query = query.eq('status', status);
   if (q) query = query.eq('no', Number(q));
   const { data } = await query;
   const rows = (data ?? []) as unknown as {
     id: string; no: number; title: string | null; url: string; status: string; total_rub: number | null; created_at: string;
+    requested: string | null; quoted: string | null;
     users: { client_no: number; name: string };
   }[];
+
+  const planOf = (o: typeof rows[number]) => o.quoted ?? o.requested;
+  const priority = (o: typeof rows[number]) =>
+    ['new','paid'].includes(o.status) ? (planOf(o) === 'BLACK' ? 2 : planOf(o) === 'PLUS' ? 1 : 0) : 0;
+  rows.sort((a,b) => priority(b) - priority(a));
 
   return (
     <div className="stack">
@@ -39,7 +45,9 @@ export default async function AdminOrders({ searchParams }: { searchParams: { st
             {rows.map((o) => (
               <tr key={o.id}>
                 <td><Link href={`/admin/orders/${o.id}`} style={{ color: 'var(--accent)' }}>#{o.no}</Link></td>
-                <td>{clientCode(o.users.client_no)}<div className="xs muted">{o.users.name}</div></td>
+                <td>{clientCode(o.users.client_no)}<div className="xs muted">{o.users.name}</div>
+                  {planOf(o) && planOf(o) !== 'Обычный' && <b className="xs" style={{color:'var(--accent)'}}>X {planOf(o)}</b>}
+                </td>
                 <td style={{ maxWidth: 280 }} className="ellipsis">{o.title || o.url}</td>
                 <td>{o.total_rub != null ? money(o.total_rub) : '—'}</td>
                 <td><Badge tone={ORDER_STATUS[o.status].tone}>{ORDER_STATUS[o.status].label}</Badge></td>

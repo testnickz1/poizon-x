@@ -66,7 +66,8 @@ export async function createOrder(fd: FormData) {
         requested: result.lines.map((l) => l.name),
         rate: config.config.rate,
         date: new Date().toISOString(),
-        estimated: result.e.total,
+        planCode: config.period?.plan.code,
+        estimated: result.options.find(x => x.code === config.period?.plan.code)?.total ?? result.e.total,
       },
       qty,
       comment: str(fd, 'comment') || null,
@@ -76,7 +77,7 @@ export async function createOrder(fd: FormData) {
   if (error || !data) fail('/orders/new', 'Не удалось создать заказ. Попробуйте ещё раз.');
 
   await notifyStaff(
-    `🛒 Новый заказ #${data.no} · ${clientCode(u.client_no)} · ${u.name}\n${url}\n${currency} ${price} × ${qty}`,
+    `🛒 ${config.period ? 'X ' + config.period.plan.code + ' · ' : ''}Новый заказ #${data.no} · ${clientCode(u.client_no)} · ${u.name}\n${url}\n${currency} ${price} × ${qty}`,
     `/admin/orders/${data.id}`,
     `Открыть заказ #${data.no}`,
   );

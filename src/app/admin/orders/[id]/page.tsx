@@ -45,6 +45,8 @@ export default async function AdminOrder({
             {o.url}
           </a>
           <div className="mt">
+            {o.px_quote?.features && <KV k={'X ' + o.px_quote.code}>{o.px_quote.features}</KV>}
+            {o.px_quote?.code === 'BLACK' && <p className="small">Фото и видео, проверка размера, цвета и артикула, защитная упаковка. Персональный менеджер и максимальный приоритет.</p>}
             <KV k="Площадка">{PLATFORMS[o.platform] ?? o.platform}</KV>
             <KV k="Размер">{o.size || '—'}</KV>
             <KV k="Цвет">{o.color || '—'}</KV>
@@ -59,8 +61,8 @@ export default async function AdminOrder({
             )}
             {o.px_quote && (
               <p>
-                {o.px_quote.code} · товары {money(o.px_quote.goods)} · сборы {money(o.px_quote.fees)} · доплата{' '}
-                {money(o.px_quote.extra)} · маржа по введённым расходам {money(o.total_rub - o.px_quote.actual)}
+                {o.px_quote.code} · товары {money(o.px_quote.goods)} · сборы {money(o.px_quote.fees)} · скидка на сборы{' '}
+                {money(Math.max(0, o.px_quote.ordinary - o.total_rub))} · маржа по введённым расходам {money(o.total_rub - o.px_quote.actual)}
               </p>
             )}
             <KV k="Количество">{o.qty} шт.</KV>
@@ -197,7 +199,7 @@ export default async function AdminOrder({
           <input type="hidden" name="id" value={o.id} />
           <div className="inline-form">
             <label className="field">
-              <span>Расход бюджета при отмене, ₽</span>
+              <span>Фактические расходы для отчёта, ₽. Лимит восстановится полностью</span>
               <input name="incurred" type="number" step=".01" min="0" defaultValue="0" />
             </label>
             <label className="field">

@@ -1,3 +1,4 @@
+import { includedFor } from '@/lib/benefits';
 import { shipmentContext, membership } from '@/lib/quotes';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -50,7 +51,7 @@ export default async function AdminShipment({
     name: x.name,
     description: x.description ?? null,
     calc_type: x.calc_type,
-    value: period && x.included?.includes(period.plan.code) ? 0 : Number(x.value),
+    value: includedFor(x.included, period?.plan.code) ? 0 : Number(x.value),
     methods: x.methods ?? [],
     categories: x.categories ?? [],
     client_choice: !!x.client_choice,
@@ -175,7 +176,7 @@ export default async function AdminShipment({
           rules={rules}
           goodsRub={goodsRub}
           serviceBase={serviceBase}
-          black={period && modern.some((x) => x.px_quote.period === period.id && x.px_quote.eligible) ? period : null}
+          black={period?.plan.code === 'BLACK' ? period : null}
           defaultWeight={Number(s.weight_kg ?? total) || 0}
           insurancePct={settings.insurance_percent}
           fallbackFee={settings.service_fee}
@@ -204,7 +205,7 @@ export default async function AdminShipment({
           <input type="hidden" name="id" value={s.id} />
           <div className="inline-form">
             <label className="field">
-              <span>Расход бюджета при отмене, ₽</span>
+              <span>Фактические расходы для отчёта, ₽. Лимит восстановится полностью</span>
               <input name="incurred" type="number" step=".01" min="0" defaultValue="0" />
             </label>
             <label className="field">

@@ -69,9 +69,9 @@ export default async function OrderPage({ params, searchParams }: { params: { id
                 </KV>
                 <KV k="Комиссия">{money(o.px_quote.fee)}</KV>
                 <KV k="Страховой сбор">{money(o.px_quote.insurance)}</KV>
-                <KV k="Доплата">{money(o.px_quote.extra)}</KV>
+                {o.px_quote.extra > 0 && <KV k="Доплата">{money(o.px_quote.extra)}</KV>}
                 <KV k="Экономия">{money(o.px_quote.saving)}</KV>
-                <KV k="Остаток льгот после оплаты">{money(o.px_quote.remaining)}</KV>
+                 {o.px_quote.period && <KV k="Лимит после оплаты">{o.px_quote.remaining === null ? 'Без лимита' : money(o.px_quote.remaining)}</KV>}
                 <p>
                   {o.px_quote.tariff} ·{' '}
                   {o.px_quote.estimate == null ? 'Доставка уточняется' : 'Доставка отдельно ≈ ' + money(o.px_quote.estimate)}

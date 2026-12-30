@@ -74,7 +74,6 @@ export default async function AdminSettings({ searchParams }: { searchParams: { 
               ['px_purchase', 'Курс закупки (0 — уточнить)'],
               ['px_insurance', 'Страховой сбор новых заказов, %'],
               ['px_handling', 'Обработка по умолчанию, ₽'],
-              ['px_factor', 'Коэффициент превышения'],
               ['px_margin', 'Минимальная маржа, ₽'],
             ] as const
           ).map(([k, title]) => (
@@ -83,7 +82,7 @@ export default async function AdminSettings({ searchParams }: { searchParams: { 
               <input
                 type="number"
                 step={k === 'px_purchase' ? '.0001' : '.01'}
-                min={k === 'px_factor' ? 1 : 0}
+                min={0}
                 name={k}
                 defaultValue={s[k]}
                 required

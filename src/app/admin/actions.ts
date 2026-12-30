@@ -1,7 +1,7 @@
 'use server';
 import { positions } from '@/lib/positions';
 import { pricing, calculate, lockInfo, membership, shipmentContext } from '@/lib/quotes';
-import { shippingDiscount } from '@/lib/benefits';
+import { includedFor, shippingDiscount } from '@/lib/benefits';
 import { deliveryCost } from '@/lib/pricing';
 
 import { randomUUID } from 'crypto';
@@ -96,6 +96,7 @@ export async function calcOrder(fd: FormData) {
   const snapshot = req
     ? {
         ...lockInfo(data.period),
+        features: data.period?.plan.features,
         ...q,
         serviceIds: calc.lines.map((l) => l.id),
         others,
@@ -139,7 +140,7 @@ export async function calcOrder(fd: FormData) {
 
   await notify(
     o.user_id,
-    `Заказ #${o.no} рассчитан: ${money(total)}. ${req ? 'Товары ' + money(e.goods) + ' · сборы ' + money(q.fees) + ' · доплата в составе сборов ' + money(q.extra) + ' · доставка отдельно. ' : ''}Оплатите в приложении`,
+    `Заказ #${o.no} рассчитан: ${money(total)}. ${req ? 'Товары ' + money(e.goods) + ' · сборы ' + money(q.fees) + ' · экономия на сборах ' + money(q.spent) + ' · доставка отдельно. ' : ''}Оплатите в приложении`,
     `/orders/${id}`,
   );
   revalidatePath('/admin/orders');
@@ -410,7 +411,7 @@ export async function calcShipment(fd: FormData) {
       fail(back, 'Услуга недоступна для модели');
   }
   for (const svc of svcRows) {
-    if (period && svc.included?.includes(period.plan.code)) svc.value = 0;
+    if (includedFor(svc.included, period?.plan.code)) svc.value = 0;
     if (
       svc.client_choice &&
       rawLines.some((l) => l.kind === 'service' && l.ref_id === svc.id) &&
@@ -452,8 +453,8 @@ export async function calcShipment(fd: FormData) {
 
   const freeDelivery = perks.some((p) => p.kind === 'free_delivery' && applied.ids.includes(p.id));
   const k =
-    period && !freeDelivery && modern.some((o) => o.px_quote.period === period.id && o.px_quote.eligible)
-      ? shippingDiscount(delivery, period.remaining, period.used, period.plan)
+    period && !freeDelivery
+      ? shippingDiscount(delivery, period.used, period.plan)
       : 0;
   if (k) lines.push({ kind: 'discount', ref_id: null, name: 'X BLACK · доставка', amount: -k, note: null });
   const snapshot =
@@ -464,6 +465,8 @@ export async function calcShipment(fd: FormData) {
           x: 0,
           k,
           spent: k,
+          deliveryBase: round2(delivery),
+          freeDelivery,
           estimated,
           delta: estimated === null ? null : round2(delivery - k - estimated),
           author: staff.id,
@@ -697,15 +700,11 @@ export async function saveSettings(fd: FormData) {
   if (
     num(fd, 'cny_rate') <= 0 ||
     num(fd, 'cny_rate') > 100000 ||
-    num(fd, 'px_factor') !== round2(num(fd, 'px_factor')) ||
-    num(fd, 'px_factor') < 1 ||
-    num(fd, 'px_factor') > 10 ||
     num(fd, 'px_insurance') > 100 ||
     num(fd, 'insurance_percent') > 100
   )
-    fail(back, 'Проверьте курс, страховку и коэффициент');
+    fail(back, 'Проверьте курс и страховку');
   const numbers = [
-    'px_factor',
     'px_insurance',
     'px_margin',
     'px_purchase',
