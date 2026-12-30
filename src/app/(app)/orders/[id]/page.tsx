@@ -1,3 +1,5 @@
+import { membership } from '@/lib/quotes';
+import { product } from '@/lib/moneyMath';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { requireUser } from '@/lib/auth';
@@ -11,6 +13,7 @@ export default async function OrderPage({ params, searchParams }: { params: { id
   const u = await requireUser();
   const { data: o } = await db().from('orders').select('*').eq('id', params.id).eq('user_id', u.id).maybeSingle();
   if (!o) notFound();
+  const pct = o.status === 'priced' ? (await membership(u.id))?.plan.cashback_pct ?? 0 : o.cashback_pct;
   const st = ORDER_STATUS[o.status];
   const steps = ORDER_FLOW.map((k) => ({ key: k, label: ORDER_STATUS[k].label }));
   const priced = (o.px_quote || o.price_cny != null) && o.total_rub != null;
@@ -76,6 +79,11 @@ export default async function OrderPage({ params, searchParams }: { params: { id
               </>
             )}
             {!o.px_quote && Number(o.service_fee) > 0 && <KV k="Комиссия">{money(o.service_fee)}</KV>}
+            {pct != null && o.px_quote?.goods != null && o.status !== 'cancelled' && (
+              <KV k={o.cashback_paid ? 'Кэшбэк за товары' : 'Кэшбэк при приёмке'}>
+                {money(product(Number(o.px_quote.goods), Number(pct), 0.01))} · {pct}%
+              </KV>
+            )}
             <KV k="Итого">
               <b style={{ fontSize: 18 }}>{money(o.total_rub)}</b>
             </KV>

@@ -97,3 +97,14 @@ const firstLite = quote({ ...t, goods: 10000, insurance: 450, delivery: 1300 }, 
 assert.deepEqual([firstLite.fee, firstLite.insurance, firstLite.ordinary - firstLite.total, firstLite.saving],
   [420, 337.5, 392.5, 93.5]);
 console.log('LITE minimum and standalone monthly payment OK');
+
+const categories = require('../src/lib/commission.ts').uniqueCategories([
+  { category: ' обувь ' }, { category: 'Винил' }, { category: 'ДРУГОЕ' },
+]);
+assert.deepEqual(categories.slice(0, 3), ['Одежда', 'Обувь', 'Аксессуары']);
+assert.deepEqual(categories.slice(-2), ['Винил', 'Другое']);
+assert.equal(new Set(categories.map(x => x.toLowerCase())).size, categories.length);
+assert.equal(matchRules([{category:''},{category:'обувь'}], 'Обувь')[0].category, 'обувь');
+assert.equal(matchRules([{category:''}], 'Другое')[0].category, '');
+assert.equal(matchRules([{category:''},{category:'Обувь'}], 'Кроссовки')[0].category, 'Обувь');
+assert.equal(matchRules([{category:'Обувь'},{category:'Кроссовки'}], 'Кроссовки')[0].category, 'Кроссовки');

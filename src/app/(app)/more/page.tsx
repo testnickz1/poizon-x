@@ -21,14 +21,14 @@ import { hasCaseActivity } from '@/lib/cases';
 import { requireUser } from '@/lib/auth';
 import { clientCode, SUPPORT_LINK, CHANNEL } from '@/lib/config';
 import { money } from '@/lib/format';
-import { tierOf, loadTiers } from '@/lib/loyalty';
+import { membership } from '@/lib/quotes';
 import { toggleNotify } from '../actions';
 import { Title } from '@/components/ui';
 
 export default async function MorePage() {
   const u = await requireUser();
   const code = clientCode(u.client_no);
-  const { tier } = tierOf(u.spent_rub, await loadTiers());
+  const period = await membership(u.id);
   const staff = u.role === 'manager' || u.role === 'admin';
   const hasCases = await hasCaseActivity(u.id);
 
@@ -82,7 +82,7 @@ export default async function MorePage() {
         <Link href="/more/referral">
           <Gift size={20} />
           <span className="grow">Пригласить друга</span>
-          <span className="small muted">{tier.name}</span>
+          <span className="small muted">{period ? 'X ' + period.plan.code : 'Без подписки'} · Кэшбэк {period?.plan.cashback_pct ?? 0}%</span>
           <ChevronRight size={18} />
         </Link>
         <Link href="/more/profile">

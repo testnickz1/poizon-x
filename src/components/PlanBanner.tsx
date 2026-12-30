@@ -2,13 +2,10 @@ import Link from 'next/link';
 import { ArrowUpRight, Sparkles } from 'lucide-react';
 import { db } from '@/lib/db';
 import { money, dateRu } from '@/lib/format';
-import { membership } from '@/lib/quotes';
+import type { Period } from '@/lib/benefits';
 
-export default async function PlanBanner({ user }: { user: string }) {
-  const [period, prices] = await Promise.all([
-    membership(user),
-    db().from('px_plans').select('price').order('price').limit(1),
-  ]);
+export default async function PlanBanner({ period }: { period: Period | null }) {
+  const prices = await db().from('px_plans').select('price').order('price').limit(1);
   if (!period && !prices.data?.length) return null;
   const code = period?.plan.code ?? 'PLUS';
   return (

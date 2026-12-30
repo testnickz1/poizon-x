@@ -23,7 +23,7 @@ function TierForm({ t }: { t?: TierRow }) {
           <input type="number" step="1" min="0" name="from_rub" defaultValue={t ? Number(t.from_rub) : 0} required />
         </label>
         <label className="field">
-          <span>Кешбэк, %</span>
+          <span>Прежний кэшбэк, %</span>
           <input type="number" step="0.01" min="0" max="100" name="pct" defaultValue={t ? Number(t.pct) : 0} required />
         </label>
       </div>
@@ -150,13 +150,12 @@ export default async function AdminSettings({ searchParams }: { searchParams: { 
       </form>
 
       <h2 id="tiers" style={{ marginTop: 10 }}>
-        Уровни и кешбэк
+        Кэшбэк по подписке
       </h2>
-      <p className="small muted">
-        Уровень клиента зависит от суммы выкупленных товаров (в рублях): по ней растёт уровень. Кешбэк начисляется на баланс в
-        процентах от стоимости товара, когда заказ приехал на склад (стоимость отправления в кешбэк не входит). Уровень берётся на
-        момент прихода заказа. Названия, пороги и проценты можно менять.
-      </p>
+      <p className="small muted">Ставка фиксируется при оплате заказа. Без подписки она равна 0%. При приёмке на складе кэшбэк начисляется только за товары.</p>
+      <Link href="/admin/catalog" className="btn">Настроить ставки подписок</Link>
+      <h3>Уровни по сумме выкупа</h3>
+      <p className="small muted">Проценты ниже применяются только к заказам, оплаченным до перехода на подписочный кэшбэк.</p>
       {(tiers ?? []).length === 0 && (
         <div className="card small muted">
           Уровней нет, действуют запасные: Старт, Комфорт, Премиум, Эксперт, Легенда. Добавьте свои ниже.

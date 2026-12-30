@@ -8,6 +8,7 @@ export type Plan = {
   reserve: number;
   cap: number;
   features: string;
+  cashback_pct: number;
   version: number;
 };
 export type Period = { id: string; plan: Plan; remaining: number; used: number; ends_at: string };

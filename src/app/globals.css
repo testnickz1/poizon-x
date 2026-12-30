@@ -430,6 +430,7 @@ tbody tr:hover { background: var(--bg-elev); }
 .xp-page { gap:13px; }
 .xp-picker, .xp-benefits { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; }
 .xp-picker a { background:#091b20; text-align:center; padding:10px 0; border-radius:13px; border:1px solid var(--line); font-size:12px; color:#bad1d4; }
+.xp-picker small { display:block; margin-top:4px; font-size:11px; color:var(--xp); }
 .xp-picker strong { display:block; font:800 italic 14px/1.5 var(--font-body); color:var(--xp); }
 .xp-picker [aria-current] { border-color:var(--xp); background:color-mix(in srgb,var(--xp) 14%,#061317); color:white; box-shadow:0 0 14px color-mix(in srgb,var(--xp) 14%,transparent); }
 .xp-art { aspect-ratio:2.55; overflow:hidden; mask-image:linear-gradient(black 74%,transparent); }

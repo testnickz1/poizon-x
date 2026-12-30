@@ -7,7 +7,7 @@
 ## 1. Supabase
 
 1. Создайте проект на [supabase.com](https://supabase.com).
-2. **SQL Editor** → вставьте содержимое `supabase/schema.sql` → Run. Файл идемпотентный, его можно запускать повторно. Он создаёт таблицы, функцию `apply_tx`, настройки по умолчанию, включает RLS (без политик — anon-ключ ничего не видит) и создаёт публичный бакет `photos`.
+2. В Supabase SQL Editor выполните целиком [supabase/schema.sql](supabase/schema.sql). В файл включены подписки, тарифы и кэшбэк. Перед обновлением действующей базы сохраните резервную копию и проверьте установку на ней.
 3. **Project Settings → API**: возьмите `Project URL` (`SUPABASE_URL`) и ключ `service_role` (`SUPABASE_SERVICE_ROLE_KEY`). Ключ `service_role` — секрет, используется только на сервере.
 
 ## 2. Бот в BotFather

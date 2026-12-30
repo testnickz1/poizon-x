@@ -26,7 +26,7 @@ export default async function PlansPage({ searchParams }: {searchParams: {plan?:
     <nav className="xp-picker" aria-label="Выбор тарифа">
       {list.map(t=><Link key={t.code} href={'/plans?plan='+t.code} replace scroll={false} data-tier={t.code}
         aria-current={plan.code===t.code?'page':undefined}>
-        <strong>X {t.code}</strong><span>{money(t.price)}</span>
+        <strong>X {t.code}</strong><span>{money(t.price)}</span><small>Кэшбэк {t.cashback_pct}%</small>
       </Link>)}
     </nav>
     <section className="xp-pass" data-tier={plan.code}>
@@ -44,6 +44,8 @@ export default async function PlansPage({ searchParams }: {searchParams: {plan?:
         </div>
         <p className="xp-note">В пределах бюджета льгот. Сверх него возможна доплата.</p>
         {plan.code==='BLACK'&&<div className="xp-row"><Truck size={18}/>Скидка 10% на доставку из остатка бюджета, до {money(plan.cap)} в месяц</div>}
+        <div className="xp-row"><Check size={18}/>Кэшбэк {plan.cashback_pct}% от стоимости товаров</div>
+        <p className="small muted">Ставка зависит от подписки при оплате. Начислим на баланс при поступлении заказа на склад. Доставка и сборы не учитываются.</p>
         <div className="xp-row"><Check size={18}/>{plan.features}</div>
         <dl className="xp-limits">
           <div><dt>Товары в заказе</dt><dd>{range}</dd></div>

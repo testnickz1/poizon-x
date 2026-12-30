@@ -554,9 +554,6 @@ async function awardOrder(orderId: string, staffId: string): Promise<'ok' | 'ski
       '/more/balance',
     );
   }
-  if (r.tier_after && r.tier_after !== r.tier_before) {
-    await notify(r.user_id, `Новый уровень: «${r.tier_after}»`, '/more/referral');
-  }
   if ((r.friend_bonus ?? 0) > 0) {
     await notify(r.user_id, `Приветственный бонус за приглашение: +${money(r.friend_bonus ?? 0)}`, '/more/balance');
   }

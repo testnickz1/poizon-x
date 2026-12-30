@@ -41,6 +41,10 @@ export async function saveModel(f: FormData) {
 export async function savePlan(f: FormData) {
   const u = await requireAdmin();
   const row: Record<string, unknown> = { px_author: u.id, features: str(f, 'features') };
+  const pct = Number(str(f, 'cashback_pct').replace(',', '.'));
+  if (!str(f, 'cashback_pct') || !Number.isFinite(pct) || pct < 0 || pct > 100)
+    fail(back, 'Укажите кэшбэк от 0 до 100%');
+  row.cashback_pct = pct;
   for (const k of ['price', 'low', 'high', 'budget', 'reserve', 'cap']) {
     if (!Number.isFinite(num(f, k)) || num(f, k) < 0 || num(f, k) > 1e8) fail(back, 'Проверьте значения');
     row[k] = k === 'high' && !str(f, k) ? null : num(f, k);

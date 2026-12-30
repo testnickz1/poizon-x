@@ -5,7 +5,7 @@ import { requireUser } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { clientCode, SUPPORT_LINK, CHANNEL } from '@/lib/config';
 import { money, ORDER_STATUS, SHIPMENT_STATUS, ACTIVE_ORDER_STATUSES, ACTIVE_SHIPMENT_STATUSES, kg } from '@/lib/format';
-import { tierOf, loadTiers } from '@/lib/loyalty';
+import { membership } from '@/lib/quotes';
 import { countOpenGrants } from '@/lib/cases';
 import Copy from '@/components/Copy';
 import { Badge, Empty } from '@/components/ui';
@@ -13,7 +13,7 @@ import { Badge, Empty } from '@/components/ui';
 export default async function HomePage() {
   const u = await requireUser();
   const code = clientCode(u.client_no);
-  const { tier, next, progress } = tierOf(u.spent_rub, await loadTiers());
+  const period = await membership(u.id);
 
   const [orders, shipments, stock, ordersCount, openGifts] = await Promise.all([
     db().from('orders').select('id,no,title,url,status').eq('user_id', u.id).in('status', ACTIVE_ORDER_STATUSES).order('created_at', { ascending: false }).limit(5),
@@ -70,16 +70,9 @@ export default async function HomePage() {
         <div className="small muted">Баланс</div>
         <div className="sum">{money(u.balance)}</div>
         <div className="small" style={{ marginTop: 6 }}>
-          {tier.name} · {tier.pct}%
+          <Link href="/plans">{period ? 'X ' + period.plan.code : 'Без подписки'} · Кэшбэк {period?.plan.cashback_pct ?? 0}%</Link>
         </div>
-        <div className="progress">
-          <i style={{ width: `${progress}%` }} />
-        </div>
-        <div className="xs muted">
-          {next
-            ? `Выкуплено ${money(u.spent_rub)} из ${money(next.from)} до уровня «${next.name}»: кешбэк ${next.pct}%`
-            : `Максимальный уровень: кешбэк ${tier.pct}% от стоимости товара`}
-        </div>
+        <div className="xs muted">Выкуплено товаров на {money(u.spent_rub)}</div>
         <div className="row mt">
           <Link href="/more/balance" className="btn primary grow">
             <Wallet size={16} /> Пополнить
@@ -90,7 +83,7 @@ export default async function HomePage() {
         </div>
       </div>
 
-      <PlanBanner user={u.id} />
+      <PlanBanner period={period} />
 
       <div className="tiles">
         <Link href="/orders/new" className="tile">

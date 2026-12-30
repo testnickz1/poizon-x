@@ -189,6 +189,7 @@ export default async function Catalog({ searchParams: f }: { searchParams: Recor
                 budget: 'Бюджет',
                 reserve: 'Резерв',
                 cap: 'Лимит доставки',
+                cashback_pct: 'Кэшбэк за товары, % (для новых периодов)',
               }).map(([k, title]) => (
                 <label key={k} className="field">
                   {title}
@@ -197,6 +198,7 @@ export default async function Catalog({ searchParams: f }: { searchParams: Recor
                     min="0"
                     step=".01"
                     name={k}
+                    max={k === 'cashback_pct' ? 100 : undefined}
                     defaultValue={String(t[k as keyof typeof t] ?? '')}
                     required={k !== 'high'}
                   />

@@ -27,22 +27,42 @@ export { round2 };
 
 const norm = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
 
-/** Виды товара из правил без повторов (регистр не важен: «Обувь» и «обувь» — один вид). */
+// Категории доступны и без индивидуальной комиссии. Для них применяется общее правило.
+const productCategories = [
+  'Одежда', 'Обувь', 'Аксессуары', 'Кроссовки', 'Верхняя одежда', 'Спортивная одежда',
+  'Детская одежда', 'Детская обувь', 'Сумки и рюкзаки', 'Головные уборы', 'Очки',
+  'Часы', 'Украшения', 'Косметика и уход', 'Электроника', 'Аксессуары для электроники',
+  'Бытовая техника', 'Товары для дома', 'Спорт и отдых', 'Детские товары', 'Игрушки',
+  'Коллекционные товары', 'Книги и канцелярия', 'Хобби и творчество', 'Зоотовары',
+  'Автотовары', 'Инструменты', 'Товары для сада', 'Чемоданы и дорожные сумки',
+];
+
 export function uniqueCategories(rules: Rule[]): string[] {
-  const seen = new Map<string, string>();
-  for (const r of rules) {
-    const key = norm(r.category);
-    if (key && !seen.has(key)) seen.set(key, (r.category ?? '').trim());
+  const names = new Map(productCategories.map(name => [norm(name), name]));
+  for (const rule of rules) {
+    const name = rule.category?.trim();
+    if (name && !names.has(norm(name))) names.set(norm(name), name);
   }
-  return Array.from(seen.values());
+  names.delete('другое');
+  return [...names.values(), 'Другое'];
 }
 
-/** Подходящие правила по виду товара, лучшее первым: правило с совпавшим видом важнее общего (без вида). Диапазонов веса нет. */
+// Сначала точное правило, затем родительская категория и только потом общий тариф.
+const parentCategory: Record<string, string> = {
+  'кроссовки': 'обувь', 'детская обувь': 'обувь',
+  'верхняя одежда': 'одежда', 'спортивная одежда': 'одежда', 'детская одежда': 'одежда',
+  'головные уборы': 'аксессуары', 'сумки и рюкзаки': 'аксессуары', 'очки': 'аксессуары',
+};
+
 export function matchRules(rules: Rule[], category: string): Rule[] {
+  const key = norm(category);
+  const priority = (rule: Rule) => {
+    const name = norm(rule.category);
+    return !name ? 1 : name === key ? 3 : name === parentCategory[key] ? 2 : 0;
+  };
   return rules
-    .filter((r) => r.active !== false)
-    .filter((r) => !norm(r.category) || (norm(category) !== '' && norm(r.category) === norm(category)))
-    .sort((a, b) => (b.category ? 1 : 0) - (a.category ? 1 : 0) || (a.sort ?? 0) - (b.sort ?? 0));
+    .filter(r => r.active !== false && priority(r) > 0)
+    .sort((a, b) => priority(b) - priority(a) || (a.sort ?? 0) - (b.sort ?? 0));
 }
 
 /** Сумма комиссии по правилу. goodsRub — стоимость товара в рублях (для процентных правил). */

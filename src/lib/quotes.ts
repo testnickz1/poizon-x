@@ -10,6 +10,7 @@ export async function membership(user: string) {
     .from('px_periods')
     .select('id,plan,remaining,used,ends_at')
     .eq('user_id', user)
+    .lte('starts_at', new Date().toISOString())
     .gt('ends_at', new Date().toISOString())
     .maybeSingle();
   if (error) throw error;
@@ -26,7 +27,7 @@ export async function pricing(user: string) {
       .order('sort')
       .order('min_kg'),
     db().from('delivery_tariffs').select('id,name,per_kg,min_cost,days').eq('active', true).eq('client_rub', true).order('sort'),
-    db().from('px_plans').select('code,price,low,high,budget,reserve,cap,features,version').order('price'),
+    db().from('px_plans').select('code,price,low,high,budget,reserve,cap,features,version,cashback_pct').order('price'),
     db()
       .from('extra_services')
       .select('id,name,description,calc_type,value,methods,categories,client_choice,active,included')

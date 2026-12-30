@@ -16,6 +16,7 @@ export function choices({ config, period, services, plans }: Pricing) {
       included,
     })),
     active: period?.plan.code,
+    cashback: plans.map(({code, cashback_pct}) => ({code, pct: period?.plan.code === code ? period.plan.cashback_pct : cashback_pct})),
     categories: uniqueCategories(config.rules),
     tariffs: config.tariffs as ((typeof config.tariffs)[number] & { days?: string })[],
   };

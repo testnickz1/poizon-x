@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, BadgePercent } from 'lucide-react';
 import { serviceAvailable, serviceValueLabel } from '@/lib/extras';
-import { round2 } from '@/lib/moneyMath';
+import { product, round2 } from '@/lib/moneyMath';
 import { positions } from '@/lib/positions';
 import { preview } from '@/app/(app)/benefits';
 import { money } from '@/lib/format';
@@ -60,6 +60,8 @@ export default function OrderEstimate({ choices }: { choices: Choices }) {
   // Compare identical baskets. Monthly membership is paid separately.
   const orders = (result?.options ?? []).map(q => ({...q, orderSaving:round2(q.ordinary-q.total)}));
   const standard = orders[0];
+  const rateFor = (code?: string) => choices.cashback.find(x => x.code === code)?.pct ?? 0;
+  const rate = rateFor(choices.active);
   const plus = orders.find((x) => x.code === 'PLUS');
   const availableServices = choices.services.filter((x) => serviceAvailable(x, method, category));
   const best = orders.filter((q) => q.available && !q.review).sort((a, b) => a.total - b.total)[0];
@@ -81,7 +83,7 @@ export default function OrderEstimate({ choices }: { choices: Choices }) {
       <label className="field">
         <span>Категория</span>
         <select name="category">
-          <option value="">Общая</option>
+          <option value="">Выберите категорию</option>
           {choices.categories.map((c) => (
             <option key={c}>{c}</option>
           ))}
@@ -117,7 +119,7 @@ export default function OrderEstimate({ choices }: { choices: Choices }) {
             <option>RUB</option>
           </select>
           <select name="item_category">
-            <option value="">Общая категория</option>
+            <option value="">Выберите категорию</option>
             {choices.categories.map((c) => (
               <option key={c}>{c}</option>
             ))}
@@ -191,6 +193,13 @@ export default function OrderEstimate({ choices }: { choices: Choices }) {
           </p>
         ) : (
           <>
+            <div className="card">
+              <div className="row between">
+                <b>Кэшбэк · {choices.active ? 'X ' + choices.active : 'Без подписки'}</b>
+                <b style={{ color: 'var(--accent)' }}>{money(product(result.goods, rate, 0.01))} · {rate}%</b>
+              </div>
+              <p className="xs muted mt">Ставка фиксируется при оплате. Кэшбэк за товары поступит на баланс после приёмки на складе.</p>
+            </div>
             {plus && (
               <section className="saving-hero plus-offer">
                 <div className="saving-label">
@@ -290,6 +299,9 @@ export default function OrderEstimate({ choices }: { choices: Choices }) {
                               : 'Цена не изменится'}
                         {!q.available && ' · после текущего периода'}
                       </span>
+                    )}
+                    {rateFor(q.code) > 0 && (
+                      <p className="small">Кэшбэк {rateFor(q.code)}% · {money(product(result.goods, rateFor(q.code), 0.01))} на баланс</p>
                     )}
                     {q.threshold && (
                       <span className="saving-neutral">
