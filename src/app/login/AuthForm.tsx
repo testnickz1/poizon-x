@@ -45,6 +45,11 @@ export default function AuthForm({ brand, prefix, manager, initialRef }: { brand
     const display = [u?.first_name, u?.last_name].filter(Boolean).join(' ') || u?.username || '';
     setTgName(display);
     setName(display);
+    // После выхода (?out=1) автологин по Telegram не делаем, иначе выход сразу отменяется
+    if (new URLSearchParams(window.location.search).get('out')) {
+      setBooting(false);
+      return;
+    }
     // Тихий автологин: только существующий аккаунт
     post('/api/auth/telegram', { initData: data, onlyExisting: true }).then((r) => {
       if (r.ok) enter();

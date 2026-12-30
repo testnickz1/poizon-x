@@ -318,6 +318,19 @@ tbody tr:hover { background: var(--bg-elev); }
 .mbox.burst .spark { animation: spark-fly 0.95s ease-out forwards; }
 .mbox.reveal { display: none; }
 
+/* Ролик открытия кейса (public/cases/open.mp4, кадр 1080×1920 обрезан по высоте до 1080×1500) */
+.case-video { position: relative; width: 100%; aspect-ratio: 1080 / 1500; overflow: hidden; border-radius: 18px; background: #0e1012; box-shadow: inset 0 0 0 1px rgba(33, 212, 208, 0.18); }
+.case-video video { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 62%; }
+.case-video-prize, .prize-info { --glow: 33, 212, 208; }
+.case-video-prize.r-rare, .prize-info.r-rare { --glow: 190, 252, 248; }
+.case-video-prize.r-epic, .prize-info.r-epic { --glow: 233, 199, 111; }
+/* название приза ложится на пустой билет в конце ролика (измерено по последнему кадру): билет по центру, 7–30% высоты, ширина ≈ 64% */
+.case-video-prize { position: absolute; left: 21%; width: 58%; top: 7.5%; height: 22%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; pointer-events: none; animation: prize-fade 0.55s ease-out both; }
+.case-video-prize b { font-family: var(--font-head); font-size: clamp(16px, 5.4vw, 26px); line-height: 1.1; color: #fff; text-shadow: 0 0 14px rgba(var(--glow), 0.75); }
+.case-video-prize span { font-size: 12px; font-weight: 800; letter-spacing: 0.3px; color: rgb(var(--glow)); }
+.prize-info { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; animation: prize-fade 0.55s ease-out both; }
+@keyframes prize-fade { from { opacity: 0; transform: translateY(6px) scale(0.96); } to { opacity: 1; transform: none; } }
+
 /* Карточка приза: оформление по редкости (обычный — бирюзовый, необычный — белый с бирюзой, редкий — золотой) */
 .prize-card { --glow: 33, 212, 208; position: relative; overflow: hidden; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; padding: 20px 16px 16px; border-radius: 22px; border: 1px solid rgba(var(--glow), 0.55); background: radial-gradient(90% 60% at 50% 0%, rgba(var(--glow), 0.28), transparent 65%), linear-gradient(170deg, #07252b, #010607 72%); box-shadow: 0 22px 54px -22px rgba(var(--glow), 0.8), inset 0 0 40px -20px rgba(var(--glow), 0.6); animation: prize-in 0.65s cubic-bezier(0.2, 1.2, 0.3, 1) both; }
 .prize-card.r-rare { --glow: 190, 252, 248; }

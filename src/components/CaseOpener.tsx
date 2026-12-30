@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Coins, Gift, PackageCheck, Plane, ShieldCheck, Sparkles } from 'lucide-react';
 import { openCaseAction } from '@/app/(app)/actions';
@@ -174,36 +174,99 @@ export function PrizeCard({ prize, onDone }: { prize: PrizeView; onDone?: () => 
   );
 }
 
-/** Открытие кейса: приз выбирает сервер, здесь только красивое проигрывание результата. */
+/** Подпись под роликом: редкость и условия приза (само название выводится на билете в ролике). */
+function PrizeInfo({ prize, onDone }: { prize: PrizeView; onDone?: () => void }) {
+  const rar = rarityOf(prize.chance);
+  return (
+    <div className={`prize-info r-${rar.key}`} role="status">
+      <span className="rarity">{rar.label}</span>
+      <p className="small muted prize-note">
+        {prize.kind === 'money' ? 'Ими можно оплатить заказ и доставку.' : 'Применится автоматически к вашему следующему отправлению.'}
+      </p>
+      <div className="xs muted">Шанс выпадения: {fmt(prize.chance)}%</div>
+      {onDone && (
+        <button type="button" className="btn primary block" onClick={onDone}>
+          Отлично!
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Открытие кейса: приз выбирает сервер, здесь только проигрывание ролика и показ результата.
+ * Ролик (public/cases/open.mp4) кончается чистым билетом, название приза накладывается на него.
+ * Если видео не загрузилось или не запустилось, работает прежняя анимация MysteryBox.
+ */
 export default function CaseOpener({ grantId, name, hint, teasers = [] }: { grantId: string; name: string; hint?: string; teasers?: string[] }) {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState('');
   const [prize, setPrize] = useState<PrizeView | null>(null);
+  const [videoOk, setVideoOk] = useState(true);
+  const videoRef = useRef<HTMLVideoElement>(null);
 
   async function open() {
     if (phase !== 'idle') return;
     setError('');
     setPhase('shake');
+    const video = videoOk ? videoRef.current : null;
+    let usedVideo = !!video;
+    // ролик играет, пока сервер выбирает приз; к концу ролика (4,4 с) результат уже есть
+    const played: Promise<unknown> = video
+      ? new Promise<void>((resolve) => {
+          const fail = () => {
+            usedVideo = false;
+            setVideoOk(false);
+            resolve();
+          };
+          video.addEventListener('ended', () => resolve(), { once: true });
+          video.addEventListener('error', fail, { once: true });
+          video.currentTime = 0;
+          video.play().catch(fail);
+        })
+      : sleep(1700);
     const [res] = await Promise.all([
       openCaseAction(grantId).catch(() => ({ ok: false as const, error: 'Нет связи с сервером. Попробуйте ещё раз' })),
-      sleep(1700),
+      played,
     ]);
     if (!res.ok) {
+      if (video) {
+        video.pause();
+        video.currentTime = 0;
+      }
       setError(res.error);
       setPhase('idle');
       return;
     }
     setPrize(res.prize);
+    if (usedVideo) {
+      setPhase('reveal');
+      return;
+    }
     setPhase('burst');
     await sleep(900);
     setPhase('reveal');
   }
 
+  const rar = prize ? rarityOf(prize.chance) : null;
+
   return (
     <div className="case-stage">
       {phase !== 'reveal' && <span className="case-eyebrow"><Gift size={13} /> Подарок</span>}
-      <MysteryBox phase={phase} />
+      {videoOk ? (
+        <div className={`case-video ${phase}`}>
+          <video ref={videoRef} src="/cases/open.mp4" poster="/cases/open-poster.jpg" muted playsInline preload="auto" aria-hidden="true" />
+          {phase === 'reveal' && prize && rar && (
+            <div className={`case-video-prize r-${rar.key}`} role="status">
+              <b>{prize.kind === 'money' ? `+${fmt(prize.amount)} ₽` : prize.name}</b>
+              <span>{prize.kind === 'money' ? 'уже на вашем балансе' : `действует ${prize.perkDays} дн.`}</span>
+            </div>
+          )}
+        </div>
+      ) : (
+        <MysteryBox phase={phase} />
+      )}
       {phase !== 'reveal' && (
         <div className="stack" style={{ textAlign: 'center', width: '100%' }}>
           <h2 className="case-title">{name}</h2>
@@ -219,7 +282,7 @@ export default function CaseOpener({ grantId, name, hint, teasers = [] }: { gran
           {error && <div className="alert error">{error}</div>}
         </div>
       )}
-      {phase === 'reveal' && prize && <PrizeCard prize={prize} onDone={() => router.refresh()} />}
+      {phase === 'reveal' && prize && (videoOk ? <PrizeInfo prize={prize} onDone={() => router.refresh()} /> : <PrizeCard prize={prize} onDone={() => router.refresh()} />)}
     </div>
   );
 }
